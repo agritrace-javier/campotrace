@@ -1,161 +1,39 @@
-# AgriTrace
+# CampoTrace
 
-AgriTrace is a **real-time agricultural traceability MVP** that provides **verifiable transparency and auditability** for agricultural product lots across **Web and Mobile clients**, using **Supabase as the canonical source of truth** and **Starknet as the integrity verification layer**.
+[Open CampoTrace](https://campotrace.com) · [Consultar un lote / Look up a lot](https://campotrace.com/scan)
 
-The platform enables producers, operators, buyers, and auditors to create, track, and verify agricultural lots with synchronized data, photo evidence, and blockchain-aligned integrity proofs.
+CampoTrace helps growers trace a harvest back to the farm and field where it was grown. Producers choose which lots to publish. Buyers can scan a QR code to open the public record in English or Spanish.
 
----
+CampoTrace está pensado para productores de toda Centroamérica. El primer piloto previsto se centra en el café de El Salvador. La plataforma también permite registrar otros cultivos, como cacao, mango y flor de jamaica.
 
-## Overview
+## From field to buyer
 
-Agricultural supply chains—especially in export-oriented markets—suffer from fragmented data, unverifiable records, and weak trust guarantees.
+1. A producer organizes farms and fields, records plantings and links a harvest to a lot.
+2. The team records details such as the harvest date, quantity, unit and photos. Access to internal records depends on each member’s role.
+3. The producer publishes a lot and shares its QR code. Buyers can view the public details without access to the producer’s workspace.
 
-AgriTrace addresses these challenges by enabling:
+## How verification works
 
-- Real-time lot creation and updates  
-- Multi-device synchronization (Web + Mobile)  
-- Verifiable photo evidence linked to each lot  
-- Deterministic hashing of normalized lot data  
-- Blockchain-aligned integrity proofs  
+**Available today** — CampoTrace calculates a SHA-256 fingerprint from selected lot data. The demo lets you change a harvest date and compare the new fingerprint with a reference saved on the device. A mismatch indicates that the compared data changed. A match alone cannot establish whether the original information was accurate.
 
-The system is designed for **trust-sensitive agricultural products** such as coffee, cacao, mango, hibiscus, and similar commodities where **origin, authenticity, and auditability** are critical.
+**Planned** — The roadmap includes recording lot fingerprints on Cardano so a verifier could compare a record with an independent reference. The current demo runs locally and sends no blockchain transactions.
 
----
+**En español** — Hoy, CampoTrace compara la huella SHA-256 de los datos de un lote con una referencia guardada en el dispositivo. La integración con Cardano está prevista para una etapa futura. La demostración actual funciona sin enviar transacciones a la red.
 
-## Problem
+## Technology
 
-Agricultural traceability systems face persistent structural issues:
+- Expo, React Native and TypeScript for web and mobile clients
+- Supabase Auth for sign-in and Postgres for production records
+- Supabase Storage for lot photos and Realtime for synchronized updates in the original MVP
+- QR codes for public lot pages and SHA-256 for local integrity checks
 
-- Fragmented and manual record-keeping  
-- Lack of real-time visibility across stakeholders  
-- High risk of origin and labeling fraud  
-- Expensive or inaccessible verification tools for small and medium producers  
-- Consumer-facing QR codes that link to mutable or unverifiable data  
+## Earlier MVP demos
 
-These limitations reduce trust, restrict export opportunities, and disproportionately impact small producers.
+These recordings and screenshots show an earlier version of the project. The interface and branding may differ from [the live site](https://campotrace.com).
 
----
-
-## Solution
-
-AgriTrace provides a unified, real-time traceability system where:
-
-- Product lots are created and managed in a **single source of truth (Supabase Postgres)**  
-- All connected clients remain synchronized via **Supabase Realtime**  
-- Photo evidence is uploaded to **cloud storage** and cryptographically linked to lots  
-- Lot payloads are **normalized and deterministically hashed**  
-- Hashes can be **anchored to Starknet** to ensure tamper-evident verification  
-
-This creates a transparent, auditable trail from production to consumption.
-
----
-
-## Architecture (High-Level)
-
-- **Supabase Postgres**  
-  Canonical source of truth for all lot data.
-
-- **Supabase Realtime**  
-  Broadcasts INSERT / UPDATE / DELETE events to all connected clients.
-
-- **Supabase Storage**  
-  Stores photo evidence linked to each lot (`photos[]`).
-
-- **Web + Mobile Clients (Expo)**  
-  Operators interact with the same synchronized dataset across platforms.
-
-- **Starknet (MVP / Simulation)**  
-  Deterministic lot hashes are prepared for anchoring on Starknet to provide integrity guarantees.
-
----
-
-## How It Works
-
-1. A product lot is created on Web or Mobile  
-2. Lot data is normalized and stored in Supabase (source of truth)  
-3. Changes propagate instantly via Supabase Realtime  
-4. Photos are uploaded to Supabase Storage and referenced in the lot record  
-5. A deterministic hash of the lot payload is generated  
-6. (MVP) The hash is simulated for Starknet anchoring  
-7. (Next Phase) The hash is committed on-chain via Starknet smart contracts  
-8. Consumers or auditors verify the lot via QR code  
-
----
-
-## Current MVP Capabilities
-
-- Web application (Expo / React Native Web)  
-- Mobile application (Android / iOS via Expo Go)  
-- Real-time synchronization across all clients  
-- Supabase as a single source of truth  
-- Full CRUD operations for product lots  
-- Photo uploads with cloud persistence  
-- `photos[]` array linked directly to lot records  
-- Deterministic hashing of lot metadata  
-- Starknet transaction simulation (integrity preview)  
-
-This MVP demonstrates **end-to-end data flow**, **real-time synchronization**, and **verification readiness**.
-
----
-
-## Demo & Proof
-
-Demo and verification assets are included in the repository:
-
-- `demo/demo-script.md` – Step-by-step demo recording guide  
-- `demo/screenshots/`  
-  - `supabase-lots.png`  
-  - `storage-lot-photos.png`  
-  - `mobile-catalog.png`  
-
-### Demo Video (Unlisted)
-
-- **Mobile Demo (YouTube Short)**  
-  https://youtube.com/shorts/tM56PLrSP_M
-
-- **Web Demo (YouTube)**  
-  https://youtu.be/HrV_Pe0rn4g
-
-> These videos demonstrate the AgriTrace Web and Mobile clients interacting  
-> with the same Supabase-backed dataset.  
-> All data shown is persisted in Supabase and synchronized in real time.
-
----
-
-## Project Status
-
-- MVP complete and functional  
-- Real-time sync verified across Web and Mobile  
-- Photo evidence pipeline operational  
-- Deterministic hashing implemented  
-- Starknet grant **pre-screening passed**  
-
-AgriTrace is currently **grant-ready** and prepared for on-chain expansion.
-
----
-
-## Roadmap
-
-### Phase 1 (Completed)
-- Supabase-backed real-time traceability MVP  
-- Web + Mobile clients  
-- Photo evidence and deterministic hashing  
-
-### Phase 2 (Post-Grant)
-- Starknet Cairo smart contracts for lot hash anchoring  
-- On-chain integrity commitments  
-- Public verification endpoint via QR scanning  
-
----
-
-## Tech Stack
-
-- React Native (Expo)  
-- TypeScript  
-- Supabase (Postgres, Realtime, Storage)  
-- Starknet (simulation → on-chain verification)  
-
----
+- [Mobile demo](https://youtube.com/shorts/tM56PLrSP_M) and [web demo](https://youtu.be/HrV_Pe0rn4g)
+- [Demo script](demo/demo-script.md)
+- [Screenshots of lot records, photo storage and the mobile catalog](demo/screenshots/)
 
 ## License
 
