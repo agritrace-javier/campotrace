@@ -1,3 +1,4 @@
+import { WhyCardano } from "../src/components/WhyCardano";
 import { ContactEmail } from "../src/components/ContactEmail";
 import { Link } from "expo-router";
 import { useMemo } from "react";
@@ -17,8 +18,6 @@ const t = {
     "aboutRegionBody": "Comenzamos en El Salvador. Nuestra meta es que productores de distintos cultivos en toda Centroamérica puedan mostrar el origen de sus productos a quienes los compran.",
     "aboutFounderTitle": "Fundador de CampoTrace",
     "aboutFounderBody": "Durante 12 años dirigí operaciones de cultivo en Estados Unidos. Una de las lecciones más importantes que me dejó el campo fue que la historia de una cosecha debe poder consultarse mucho después de que el producto salga de la finca.\n\nUn productor puede cosechar la misma variedad en dos parcelas el mismo día. Semanas después, un comprador pregunta de qué parcela salió su pedido. Si los datos de la cosecha están en un cuaderno y los códigos de lote en otro archivo, el equipo tiene que reconstruir esa relación a mano. La fecha por sí sola no basta.\n\nFundé CampoTrace para que el productor pueda vincular cada lote con su cosecha desde el momento en que lo crea. Así, su equipo puede rastrearlo hasta la siembra y la parcela de origen. El comprador escanea un código QR y consulta los datos publicados del lote, mientras las notas, las fotos y el historial agrícola permanecen en privado.",
-    "aboutIntegrityTitle": "Integridad del registro y Cardano",
-    "aboutIntegrityBody": "La huella SHA-256 permite detectar cambios frente a una referencia guardada en el dispositivo. La integración con la blockchain de Cardano está prevista.",
     "aboutGoCatalog": "Abrir catálogo"
   },
   "en": {
@@ -30,8 +29,6 @@ const t = {
     "aboutRegionBody": "We’re starting in El Salvador. Our goal is to help growers of different crops across Central America show buyers where their products come from.",
     "aboutFounderTitle": "Founder of CampoTrace",
     "aboutFounderBody": "For 12 years, I led cultivation operations in the United States. One of the most important lessons I learned in the field was that a farm team needs to be able to trace a harvest long after the produce leaves the farm.\n\nA grower might harvest the same variety from two fields on the same day. Weeks later, a buyer asks which field their order came from. If the harvest details are in a notebook and the lot codes are in a separate file, the team has to piece the records together by hand. The date alone can’t tell the two harvests apart.\n\nI founded CampoTrace so growers can link each lot to its harvest as soon as they create it. Their team can then trace the lot back to the planting and the field it came from. Buyers scan a QR code to see the published lot details, while the farm’s notes, photos and production history stay private.",
-    "aboutIntegrityTitle": "Record integrity and Cardano",
-    "aboutIntegrityBody": "A SHA-256 fingerprint lets you check for changes against a reference saved on your device. Integration with the Cardano blockchain is planned.",
     "aboutGoCatalog": "Open catalog"
   }
 } as const;
@@ -68,8 +65,7 @@ export default function AboutScreen() {
         </View>
 
         <View style={styles.card}>
-          <Text accessibilityRole="header" style={styles.heading}>{copy.aboutIntegrityTitle}</Text>
-          <Text style={styles.body}>{copy.aboutIntegrityBody}</Text>
+          <WhyCardano lang={lang} heading={styles.heading} body={styles.body} accent={palette.accentText} />
         </View>
 
         <Link href="/scan" asChild>

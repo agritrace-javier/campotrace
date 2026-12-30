@@ -1,3 +1,4 @@
+import { WhyCardano } from "../src/components/WhyCardano";
 import { ContactEmail, emailDraft } from "../src/components/ContactEmail";
 import { LegalModal } from "../src/CampoTraceLegal";
 import { Ionicons } from "@expo/vector-icons";
@@ -2873,6 +2874,8 @@ function InfoPanel({panel, open, close, check, es, palette}: {
                 {para(w.problem)}
                 {para(w.purpose)}
               </View>
+              <WhyCardano lang={es ? "es" : "en"} heading={[ui.sub, ink]}
+                body={[ui.para, { color: palette.textSecondary }]} accent={palette.icon} />
               {title(w.region)}
               {para(w.vision)}
               {action(w.demo,"play-circle-outline",()=>open("demo"))}
