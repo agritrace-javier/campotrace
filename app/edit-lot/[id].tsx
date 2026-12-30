@@ -1,23 +1,23 @@
+import { allocation, allocationError } from "../../src/features/lots/allocation";
+import { getHarvestById, type Harvest } from "../../src/features/harvests/harvestsService";
+import { LotForm } from "../../src/features/lots/LotForm";
+import { LotPhoto } from "../../src/features/lots/LotPhoto";
 import * as ImagePicker from "expo-image-picker";
 import { Redirect, useLocalSearchParams, useRouter } from "expo-router";
 import { useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
-  Image,
-  KeyboardAvoidingView,
   Platform,
   Pressable,
-  ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   View,
 } from "react-native";
 import { useAuth } from "../../src/features/auth";
-import { t as I18N } from "../i18n";
-import { useLots } from "../lots-store";
-import { colors, spacing, radius, typography, layout } from "../../src/theme/tokens";
+import { t as I18N } from "../../src/constants/i18n";
+import { useLots } from "../../src/features/lots/lots-store";
+import { colors } from "../../src/theme/tokens";
 
 function normalizeId(id: string | string[] | undefined) {
   if (!id) return "";
@@ -122,24 +122,39 @@ export default function EditLotScreen() {
     lotsError,
     refreshLots,
     lang,
+    themeName,
   } = useLots();
+  const styles = themedStyles[themeName];
 
   const tt = I18N[lang];
   const es = lang === "es";
-  const c = {
-    red: colors.light.error,
-  };
-
   const allowed = hasActiveMembership && can("lots.update");
   const found = getLotById(lotId);
   const lot =
-    found?.organization_id === organization?.id ? found : undefined;
+    organization && found?.organization_id === organization.id &&
+    found.id.trim().toUpperCase() === lotId ? found : undefined;
 
   const scope =
-    user && organization && allowed
+    isAuthenticated && !isLoading && user && organization && allowed
       ? `${user.id}:${organization.id}:${lotId}`
       : null;
 
+  const [amount,setAmount] = useState("");
+  const [previous,setPrevious] = useState<number|null>(null);
+  const [balance,setBalance] = useState<{key:string; value:Harvest|null}|null>(null);
+  const [reload,setReload] = useState(0);
+  const hid = lot?.harvest_id, oid = organization?.id;
+  const key = JSON.stringify([scope,hid,reload]);
+  useEffect(()=>{
+    if (!scope || !hid || !oid) return;
+    let live=true;
+    getHarvestById(oid,hid).then(value=>{
+      if(live)setBalance({key,value:value?.organization_id===oid && value.id===hid?value:null});
+    }).catch(()=>{if(live)setBalance({key,value:null});});
+    return ()=>{live=false;};
+  },[scope,key,hid,oid]);
+  const harvest=balance?.key===key?balance.value??undefined:undefined;
+  const check=allocation(harvest,amount,es,previous);
   const [productEn, setProductEn] = useState("");
   const [productEs, setProductEs] = useState("");
   const [origin, setOrigin] = useState("");
@@ -165,8 +180,17 @@ export default function EditLotScreen() {
   }, []);
 
   useEffect(() => {
-    if (!scope || !lot || initializedRef.current === scope) return;
+    if (!scope || !lot) {
+      initializedRef.current = null;
+      setInitializedScope(null);
+      setProductEn(""); setProductEs(""); setOrigin(""); setBatch(""); setNotes("");
+      setPhotoUris([]); setHarvestDate(""); setFormError(null);
+      return;
+    }
+    if (initializedRef.current === scope) return;
     initializedRef.current = scope;
+    setPrevious(lot.allocation_quantity ?? null);
+    setAmount(lot.allocation_quantity == null ? "" : String(lot.allocation_quantity));
     setProductEn(lot.product_en);
     setProductEs(lot.product_es);
     setOrigin(lot.origin);
@@ -247,6 +271,7 @@ export default function EditLotScreen() {
       return;
     }
 
+    if (!harvest || !check.amount) {setFormError(check.message);return;}
     const pe = productEn.trim();
     const ps = productEs.trim();
     const o = origin.trim();
@@ -254,7 +279,7 @@ export default function EditLotScreen() {
     const b = batch.trim();
 
     if ((!pe && !ps) || !o || !h || !b) {
-      setFormError(tt.fillRequired);
+      setFormError(es ? "Completa el producto, el origen, la fecha y el código de lote." : "Enter the product, origin, date and batch.");
       return;
     }
 
@@ -265,7 +290,7 @@ export default function EditLotScreen() {
       date.toISOString().slice(0, 10) !== h ||
       h.startsWith("0000-")
     ) {
-      setFormError(tt.dateFormatHint);
+      setFormError(es ? "Usa una fecha válida con formato AAAA-MM-DD." : "Use a valid date in YYYY-MM-DD format.");
       return;
     }
 
@@ -275,19 +300,19 @@ export default function EditLotScreen() {
     setFormError(null);
 
     try {
-      const result = await updateLot(lot.id, {
-        product_en: pe || ps,
-        product_es: ps || pe,
-        origin: o,
-        harvestDate: h,
-        batch: b,
-        notes: notes.trim() || undefined,
-        photos: photoUris,
-      });
+      const changed = check.amount !== previous;
+      const onlyAmount = changed && pe===lot.product_en && ps===lot.product_es &&
+        o===lot.origin && h===lot.harvestDate && b===lot.batch && notes===(lot.notes??"") &&
+        JSON.stringify(photoUris)===JSON.stringify(lot.photos??[]);
+      const result = await updateLot(lot.id, onlyAmount ? {} : {
+        product_en: pe || ps, product_es: ps || pe, origin: o, harvestDate: h,
+        batch: b, notes: notes.trim() || undefined, photos: photoUris,
+      }, changed ? { quantity:check.amount,unit:harvest.unit,previous } : undefined);
 
       if (!aliveRef.current || scopeRef.current !== requestScope) return;
       if (!result.ok) {
-        setFormError(result.error);
+        if (/CT69_/.test(result.error)) setReload(v=>v+1);
+        setFormError(allocationError(result.error,es));
         return;
       }
 
@@ -338,7 +363,7 @@ export default function EditLotScreen() {
           ? es ? "El lote no está disponible." : "This lot is unavailable."
           : null;
 
-  if (isLoadingLots || unavailable || initializedScope !== scope) {
+  if (isLoadingLots || unavailable || !scope || !lot || initializedScope !== scope) {
     return (
       <View style={styles.page}>
         <Pressable
@@ -371,298 +396,32 @@ export default function EditLotScreen() {
     );
   }
 
-  const fields = [
-    { label: "Producto / Product (EN)", value: productEn, change: setProductEn },
-    { label: "Producto / Product (ES)", value: productEs, change: setProductEs },
-    { label: tt.origin, value: origin, change: setOrigin },
-    { label: tt.harvestDate, value: harvestDate, change: setHarvestDate },
-    { label: tt.batch, value: batch, change: setBatch },
-  ];
 
   return (
-    <KeyboardAvoidingView
-      style={styles.page}
-      behavior={Platform.OS === "ios" ? "padding" : undefined}
-      keyboardVerticalOffset={Platform.OS === "ios" ? 60 : 0}
-    >
-      <View style={styles.headerRow}>
-        <Pressable
-          accessibilityRole="button"
-          disabled={busy}
-          onPress={onCancel}
-          style={styles.backBtn}
-        >
-          <Text style={styles.backBtnText}>{es ? "Cancelar" : "Cancel"}</Text>
-        </Pressable>
-      </View>
-
-      <ScrollView
-        contentContainerStyle={styles.content}
-        keyboardShouldPersistTaps="handled"
-      >
-        <Text style={styles.eyebrow}>
-          {es ? "GESTIÓN DE LOTES" : "LOT MANAGEMENT"}
-        </Text>
-        <Text style={styles.title}>{title}</Text>
-        <Text style={styles.description}>
-          {es
-            ? "Actualiza los datos y las fotos del lote."
-            : "Update the lot details and photos."}
-        </Text>
-        <Text style={styles.sub}>{lotId}</Text>
-        <Text style={styles.sub}>
-          {es ? "Cosecha de origen" : "Source harvest"}: {lot?.harvest_id}
-        </Text>
-
-        {fields.map((field, index) => (
-          <View key={index}>
-            <Text style={styles.label}>{field.label}</Text>
-            <TextInput
-              value={field.value}
-              onChangeText={field.change}
-              editable={!busy}
-              style={styles.input}
-            />
-          </View>
-        ))}
-
-        <Text style={styles.hint}>YYYY-MM-DD</Text>
-        <Text style={styles.label}>{tt.notesOptional}</Text>
-        <TextInput
-          value={notes}
-          onChangeText={setNotes}
-          editable={!busy}
-          multiline
-          style={[styles.input, styles.notes]}
-        />
-
-        <View style={styles.photosBox}>
-          <Text style={styles.photosTitle}>
-            {es ? "Fotos" : "Photos"} ({photoUris.length}/12)
-          </Text>
-          <Pressable
-            accessibilityRole="button"
-            onPress={() => void pickPhotos()}
-            disabled={busy || photoUris.length >= 12}
-            style={[styles.photoBtn, busy ? styles.disabled : null]}
-          >
-            <Text style={styles.photoBtnText}>
-              {es ? "Agregar fotos" : "Add photos"}
-            </Text>
-          </Pressable>
-
-          <View style={styles.photosRow}>
-            {photoUris.map((uri, index) => (
-              <View key={`${uri}:${index}`} style={styles.photoCard}>
-                <Image source={{ uri }} style={styles.photoThumb} />
-                <Pressable
-                  accessibilityRole="button"
-                  disabled={busy}
-                  onPress={() => setPhotoUris((previous) =>
-                    previous.filter((item) => item !== uri))}
-                  style={styles.removeBtn}
-                >
-                  <Text style={styles.removeBtnText}>
-                    {es ? "Quitar" : "Remove"}
-                  </Text>
-                </Pressable>
-              </View>
-            ))}
-          </View>
-        </View>
-
-        {formError ? (
-          <Text accessibilityRole="alert" style={[styles.errorText, { color: c.red }]}>
-            {formError}
-          </Text>
-        ) : null}
-
-        <Pressable
-          accessibilityRole="button"
-          onPress={() => void onSave()}
-          disabled={busy}
-          style={[styles.saveBtn, busy ? styles.disabled : null]}
-        >
-          <Text style={styles.saveBtnText}>
-            {busy
-              ? es ? "Procesando..." : "Processing..."
-              : es ? "Guardar cambios" : "Save changes"}
-          </Text>
-        </Pressable>
-      </ScrollView>
-    </KeyboardAvoidingView>
+    <LotForm key={scope} es={es} theme={themeName} organization={organization.name}
+      source={{mode:"edit",id:lotId,published:!!lot.is_public && !!lot.is_active,
+        date:harvestDate,setDate:setHarvestDate}}
+      allocation={{harvest,check,value:amount,change:v=>{setAmount(v);setFormError(null);},
+        refresh:()=>{setReload(v=>v+1);setFormError(null);},loading:balance?.key!==key}}
+      back={onCancel} busy={busy}
+      preview={uri=><LotPhoto org={lot.organization_id} id={lotId} value={uri}
+        preview={!lot.photos?.includes(uri)} style={styles.photo}/>}
+      enName={[productEn,setProductEn]} esName={[productEs,setProductEs]}
+      origin={[origin,setOrigin]} batch={[batch,setBatch]} notes={[notes,setNotes]}
+      photos={photoUris} add={()=>void pickPhotos()}
+      remove={uri=>setPhotoUris(prev=>prev.filter(v=>v!==uri))}
+      error={formError} save={()=>void onSave()}
+    />
   );
 }
 
-
-const styles = StyleSheet.create({
-  page: {
-    flex: 1,
-    backgroundColor: colors.light.background,
-  },
-  headerRow: {
-    width: "100%",
-    maxWidth: layout.maxContentWidth,
-    alignSelf: "center",
-    paddingHorizontal: layout.screenPadding,
-    paddingTop: spacing.xl,
-    paddingBottom: spacing.md,
-    flexDirection: "row",
-  },
-  content: {
-    width: "100%",
-    maxWidth: layout.maxContentWidth,
-    alignSelf: "center",
-    paddingHorizontal: layout.screenPadding,
-    paddingBottom: spacing.xxl,
-  },
-  eyebrow: {
-    color: colors.brand.primary,
-    fontSize: typography.size.xs,
-    fontWeight: typography.weight.bold,
-    letterSpacing: 2,
-    marginBottom: spacing.sm,
-  },
-  title: {
-    color: colors.light.text,
-    fontSize: typography.size.xxl,
-    fontWeight: typography.weight.extraBold,
-  },
-  description: {
-    color: colors.light.textSecondary,
-    fontSize: typography.size.md,
-    lineHeight: 25,
-    marginTop: spacing.sm,
-  },
-  sub: {
-    color: colors.light.textSecondary,
-    fontSize: typography.size.sm,
-    lineHeight: 23,
-    marginTop: spacing.sm,
-    marginBottom: spacing.md,
-  },
-  label: {
-    color: colors.light.text,
-    fontSize: typography.size.sm,
-    fontWeight: typography.weight.semibold,
-    marginTop: spacing.lg,
-    marginBottom: spacing.sm,
-  },
-  input: {
-    minHeight: 50,
-    borderWidth: 1,
-    borderColor: colors.light.border,
-    backgroundColor: colors.light.surface,
-    color: colors.light.text,
-    borderRadius: radius.md,
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.md,
-    fontSize: typography.size.md,
-    marginBottom: spacing.sm,
-  },
-  notes: {
-    minHeight: 120,
-    textAlignVertical: "top",
-  },
-  backBtn: {
-    minHeight: 48,
-    justifyContent: "center",
-    paddingHorizontal: spacing.md,
-    borderWidth: 1,
-    borderColor: colors.light.border,
-    borderRadius: radius.md,
-    backgroundColor: colors.light.surface,
-  },
-  backBtnText: {
-    color: colors.brand.primary,
-    fontSize: typography.size.sm,
-    fontWeight: typography.weight.semibold,
-  },
-  photosBox: {
-    marginTop: spacing.lg,
-    marginBottom: spacing.md,
-    borderWidth: 1,
-    borderColor: colors.light.border,
-    borderRadius: radius.lg,
-    backgroundColor: colors.light.surface,
-    padding: spacing.lg,
-    gap: spacing.md,
-  },
-  photosTitle: {
-    color: colors.light.text,
-    fontSize: typography.size.lg,
-    fontWeight: typography.weight.bold,
-  },
-  photoBtn: {
-    minHeight: 48,
-    alignSelf: "flex-start",
-    justifyContent: "center",
-    paddingHorizontal: spacing.md,
-    borderWidth: 1,
-    borderColor: colors.brand.primary,
-    borderRadius: radius.md,
-    backgroundColor: colors.brand.primaryLight,
-  },
-  photoBtnText: {
-    color: colors.brand.primary,
-    fontSize: typography.size.sm,
-    fontWeight: typography.weight.semibold,
-  },
-  photosRow: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: spacing.md,
-  },
-  photoCard: {
-    width: 140,
-    borderWidth: 1,
-    borderColor: colors.light.border,
-    borderRadius: radius.md,
-    overflow: "hidden",
-  },
-  photoThumb: {
-    width: "100%",
-    height: 120,
-    resizeMode: "cover",
-  },
-  removeBtn: {
-    minHeight: 48,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: colors.light.surfaceSecondary,
-  },
-  removeBtnText: {
-    color: colors.light.textSecondary,
-    fontSize: typography.size.sm,
-    fontWeight: typography.weight.semibold,
-  },
-  saveBtn: {
-    minHeight: 52,
-    marginTop: spacing.md,
-    alignItems: "center",
-    justifyContent: "center",
-    paddingHorizontal: spacing.lg,
-    paddingVertical: spacing.md,
-    backgroundColor: colors.brand.primary,
-    borderRadius: radius.md,
-  },
-  saveBtnText: {
-    color: colors.light.surface,
-    fontSize: typography.size.md,
-    fontWeight: typography.weight.bold,
-  },
-  disabled: {
-    opacity: 0.5,
-  },
-  hint: {
-    color: colors.light.textSecondary,
-    fontSize: typography.size.xs,
-    marginTop: spacing.xs,
-  },
-  errorText: {
-    color: colors.light.error,
-    fontSize: typography.size.sm,
-    lineHeight: 23,
-    marginTop: spacing.md,
-  },
+const make = (c: typeof colors.light | typeof colors.dark) => StyleSheet.create({
+  page:{flex:1,backgroundColor:c.background,alignItems:"center",justifyContent:"center",padding:20,gap:16},
+  sub:{color:c.text,fontSize:16},
+  title:{color:c.text,fontSize:24,fontWeight:"800"},
+  errorText:{color:c.error,fontSize:16},
+  backBtn:{minHeight:44,padding:12,backgroundColor:c.surfaceSecondary,borderRadius:12,justifyContent:"center"},
+  backBtnText:{color:c.accentText,fontWeight:"700",fontSize:16},
+  photo:{width:100,height:92},
 });
+const themedStyles = {light:make(colors.light),dark:make(colors.dark)};

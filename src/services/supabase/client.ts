@@ -2,9 +2,9 @@ import "react-native-get-random-values";
 import "react-native-url-polyfill/auto";
 
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { createClient } from "@supabase/supabase-js";
+import { createClient, processLock } from "@supabase/supabase-js";
 import Constants from "expo-constants";
-import { AppState, Platform } from "react-native";
+import { AppState, LogBox, Platform } from "react-native";
 
 type ExtraConfig = {
   supabaseUrl?: string;
@@ -37,13 +37,19 @@ const supabaseAnonKey = String(
 
 if (!supabaseUrl || !supabaseAnonKey) {
   throw new Error(
-    "[AgriTrace] Missing Supabase configuration. Check EXPO_PUBLIC_SUPABASE_URL and EXPO_PUBLIC_SUPABASE_ANON_KEY."
+    "[CampoTrace] Missing Supabase configuration. Check EXPO_PUBLIC_SUPABASE_URL and EXPO_PUBLIC_SUPABASE_ANON_KEY."
   );
 }
 
 export const SUPABASE_URL = supabaseUrl;
 export const SUPABASE_ANON_KEY =
   supabaseAnonKey;
+
+if (Platform.OS !== "web" && __DEV__) {
+  // The SDK removes the invalid local session before the user signs in again.
+  // Keep this expected sign-out from blocking the UI in Expo Go.
+  LogBox.ignoreLogs(["AuthApiError: Invalid Refresh Token: Refresh Token Not Found"]);
+}
 
 export const supabase = createClient(
   supabaseUrl,
@@ -53,6 +59,7 @@ export const supabase = createClient(
       ...(Platform.OS !== "web"
         ? {
             storage: AsyncStorage,
+            lock: processLock,
           }
         : {}),
       persistSession: true,

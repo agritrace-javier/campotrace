@@ -1,3 +1,4 @@
+import { useLots } from "../lots/lots-store";
 import { useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
@@ -48,6 +49,9 @@ export function CreatePlantingForm({
   onSavingChange,
   disabled = false,
 }: Props) {
+  const { themeName } = useLots();
+  const palette = colors[themeName];
+  const styles = themedStyles[themeName];
   const { organization, hasActiveMembership, can } = useAuth();
 
   const [name, setName] = useState(planting?.name ?? "");
@@ -183,7 +187,7 @@ export function CreatePlantingForm({
         value={name}
         onChangeText={setName}
         placeholder="Example: Coffee Bourbon - North"
-        placeholderTextColor={colors.light.textSecondary}
+        placeholderTextColor={palette.textSecondary}
         accessibilityLabel="Planting name, required"
         editable={!isSaving}
         style={styles.input}
@@ -236,7 +240,7 @@ export function CreatePlantingForm({
         value={variety}
         onChangeText={setVariety}
         placeholder="Example: Bourbon"
-        placeholderTextColor={colors.light.textSecondary}
+        placeholderTextColor={palette.textSecondary}
         accessibilityLabel="Variety, optional"
         editable={!isSaving}
         style={styles.input}
@@ -279,7 +283,7 @@ export function CreatePlantingForm({
         value={establishedOn}
         onChangeText={setEstablishedOn}
         placeholder="YYYY-MM-DD"
-        placeholderTextColor={colors.light.textSecondary}
+        placeholderTextColor={palette.textSecondary}
         accessibilityLabel="Establishment or sowing date, YYYY-MM-DD, optional"
         editable={!isSaving}
         autoCapitalize="none"
@@ -293,7 +297,7 @@ export function CreatePlantingForm({
         value={endedOn}
         onChangeText={setEndedOn}
         placeholder="YYYY-MM-DD"
-        placeholderTextColor={colors.light.textSecondary}
+        placeholderTextColor={palette.textSecondary}
         accessibilityLabel="Actual end date, YYYY-MM-DD, optional"
         editable={!isSaving}
         autoCapitalize="none"
@@ -307,7 +311,7 @@ export function CreatePlantingForm({
         value={notes}
         onChangeText={setNotes}
         placeholder="Planting observations"
-        placeholderTextColor={colors.light.textSecondary}
+        placeholderTextColor={palette.textSecondary}
         accessibilityLabel="Planting notes, optional"
         editable={!isSaving}
         multiline
@@ -358,36 +362,36 @@ export function CreatePlantingForm({
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (palette: (typeof colors)["light" | "dark"]) => StyleSheet.create({
   card: {
-    backgroundColor: colors.light.surface,
+    backgroundColor: palette.surface,
     borderWidth: 1,
-    borderColor: colors.light.border,
+    borderColor: palette.border,
     borderRadius: radius.lg,
     padding: spacing.lg,
     gap: spacing.md,
   },
   heading: {
-    color: colors.light.text,
+    color: palette.text,
     fontSize: typography.size.lg,
     fontWeight: typography.weight.bold,
   },
   description: {
-    color: colors.light.textSecondary,
+    color: palette.textSecondary,
     fontSize: typography.size.md,
   },
   label: {
-    color: colors.light.text,
+    color: palette.text,
     fontSize: typography.size.sm,
     fontWeight: typography.weight.semibold,
   },
   input: {
     minHeight: 48,
     borderWidth: 1,
-    borderColor: colors.light.border,
+    borderColor: palette.border,
     borderRadius: radius.md,
     paddingHorizontal: spacing.md,
-    color: colors.light.text,
+    color: palette.text,
   },
   notes: {
     minHeight: 100,
@@ -403,7 +407,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.sm,
     borderWidth: 1,
-    borderColor: colors.light.border,
+    borderColor: palette.border,
     borderRadius: radius.md,
     alignItems: "center",
     justifyContent: "center",
@@ -413,14 +417,14 @@ const styles = StyleSheet.create({
     backgroundColor: colors.brand.primary,
   },
   optionText: {
-    color: colors.light.text,
+    color: palette.text,
     fontSize: typography.size.md,
   },
   selectedText: {
     color: "#FFFFFF",
   },
   error: {
-    color: colors.light.error,
+    color: palette.error,
     fontSize: typography.size.sm,
   },
   button: {
@@ -442,3 +446,5 @@ const styles = StyleSheet.create({
     opacity: 0.6,
   },
 });
+
+const themedStyles = { light: makeStyles(colors.light), dark: makeStyles(colors.dark) };

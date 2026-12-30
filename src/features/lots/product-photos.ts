@@ -1,4 +1,3 @@
-// app/product-photos.ts
 import type { Lot } from "./lots";
 
 /**
@@ -10,10 +9,10 @@ import type { Lot } from "./lots";
  * - assets/products/hibiscus-1.jpg
  */
 const PRODUCT_PHOTOS: Record<string, any> = {
-  cacao: require("../assets/products/cacao-1.jpg"),
-  coffee: require("../assets/products/coffee-1.jpg"),
-  mango: require("../assets/products/mango-1.jpg"),
-  hibiscus: require("../assets/products/hibiscus-1.jpg"),
+  cacao: require("../../../assets/products/cacao-1.jpg"),
+  coffee: require("../../../assets/products/coffee-1.jpg"),
+  mango: require("../../../assets/products/mango-1.jpg"),
+  hibiscus: require("../../../assets/products/hibiscus-1.jpg"),
 };
 
 export function getLotThumbnail(lot: Lot): any | null {

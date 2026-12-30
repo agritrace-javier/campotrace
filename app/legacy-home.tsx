@@ -10,12 +10,11 @@ import {
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   View,
 } from "react-native";
-import { useLots } from "./lots-store";
-import { supabase } from "./supabase";
-import { getTheme, ThemeName } from "./theme";
+import { useLots } from "../src/features/lots/lots-store";
+import { supabase } from "../src/services/supabase/client";
+import { getTheme, ThemeName } from "../src/theme/preferences";
 
 const LOGO_MARK = require("../assets/logo-mark.png");
 
@@ -32,16 +31,10 @@ export default function HomeScreen() {
     setLang,
     themeName,
     setThemeName,
-    mode,
-    enterOperatorWithPin,
-    exitToClient,
   } = useLots();
 
   const theme = useMemo(() => getTheme(themeName), [themeName]);
   const styles = useMemo(() => makeStyles(theme.colors), [theme.colors]);
-
-  const [showPin, setShowPin] = useState(false);
-  const [pin, setPin] = useState("");
 
   // ✅ AUTH STATE (stable)
   const [session, setSession] = useState<Session | null>(null);
@@ -182,28 +175,17 @@ export default function HomeScreen() {
   const t = useMemo(() => {
     const dict = {
       en: {
-        title: "AgriTrace",
+        title: "CampoTrace",
         subtitle:
-          "Connects the farm, logistics, and consumer using blockchain traceability.",
+          "Track lots from the farm and share published information by QR code.",
         language: "Language",
         theme: "Theme",
         light: "Light",
         dark: "Dark",
         start: "Open Catalog",
         scan: "Scan QR",
-        scanHint: "Consumer flow (scan → lot details).",
+        scanHint: "View the public lot record.",
         about: "About Us",
-        modeLabel: "Mode",
-        client: "Client",
-        operator: "Operator",
-        enterOperator: "Enter Operator",
-        exit: "Exit",
-        pinTitle: "Enter Operator PIN",
-        pinPlaceholder: "••••",
-        cancel: "Cancel",
-        confirm: "Confirm",
-        wrongPin: "Wrong PIN",
-        tryAgain: "Try again.",
         tipWeb: "Responsive layout — resize the browser window.",
         tipMobile: "Optimized for mobile and web.",
 
@@ -226,28 +208,17 @@ export default function HomeScreen() {
         homeName: "Welcome",
       },
       es: {
-        title: "AgriTrace",
+        title: "CampoTrace",
         subtitle:
-          "Conecta el productor, la logística y el consumidor usando trazabilidad en blockchain.",
+          "Sigue los lotes desde la finca y comparte la información publicada mediante un código QR.",
         language: "Idioma",
         theme: "Tema",
         light: "Claro",
         dark: "Oscuro",
         start: "Abrir Catálogo",
         scan: "Escanear QR",
-        scanHint: "Flujo consumidor (scan → detalle del lote).",
+        scanHint: "Consulta la ficha pública del lote.",
         about: "Acerca de nosotros",
-        modeLabel: "Modo",
-        client: "Cliente",
-        operator: "Operador",
-        enterOperator: "Entrar Operador",
-        exit: "Salir",
-        pinTitle: "PIN de Operador",
-        pinPlaceholder: "••••",
-        cancel: "Cancelar",
-        confirm: "Confirmar",
-        wrongPin: "PIN incorrecto",
-        tryAgain: "Intenta otra vez.",
         tipWeb: "Diseño responsive — cambia el tamaño del navegador.",
         tipMobile: "Optimizado para móvil y web.",
 
@@ -274,24 +245,6 @@ export default function HomeScreen() {
     return dict[lang];
   }, [lang]);
 
-  const openPin = () => {
-    setPin("");
-    setShowPin(true);
-  };
-
-  const confirmPin = () => {
-    if (pin.length !== 4) {
-      Alert.alert(t.wrongPin, t.tryAgain);
-      return;
-    }
-    const ok = enterOperatorWithPin(pin);
-    if (!ok) {
-      Alert.alert(t.wrongPin, t.tryAgain);
-      return;
-    }
-    setShowPin(false);
-  };
-
   async function onLogout() {
     try {
       const { error } = await supabase.auth.signOut();
@@ -303,7 +256,7 @@ export default function HomeScreen() {
 
   function requireLoginThen(path: "/create-lot" | "/profile") {
     if (!authReady) {
-      Alert.alert("AgriTrace", t.loadingAuth);
+      Alert.alert("CampoTrace", t.loadingAuth);
       return;
     }
     if (!isAuthed) {
@@ -330,34 +283,6 @@ export default function HomeScreen() {
 
           <Text style={styles.heroTitle}>{t.title}</Text>
           <Text style={styles.heroSubtitle}>{t.subtitle}</Text>
-
-          <View style={styles.modeRow}>
-            <Text style={styles.modeBadge}>
-              {t.modeLabel}: {mode === "operator" ? t.operator : t.client}
-            </Text>
-
-            {mode === "operator" ? (
-              <Pressable
-                style={({ pressed }) => [
-                  styles.modeBtn,
-                  pressed && styles.primaryBtnPressed,
-                ]}
-                onPress={exitToClient}
-              >
-                <Text style={styles.modeBtnText}>{t.exit}</Text>
-              </Pressable>
-            ) : (
-              <Pressable
-                style={({ pressed }) => [
-                  styles.modeBtn,
-                  pressed && styles.primaryBtnPressed,
-                ]}
-                onPress={openPin}
-              >
-                <Text style={styles.modeBtnText}>{t.enterOperator}</Text>
-              </Pressable>
-            )}
-          </View>
 
           {/* ACCOUNT CARD */}
           <View style={styles.authCard}>
@@ -550,43 +475,6 @@ export default function HomeScreen() {
             />
           </View>
         </View>
-
-        {/* PIN BOX */}
-        {showPin ? (
-          <View style={styles.pinBox}>
-            <Text style={styles.pinTitle}>{t.pinTitle}</Text>
-            <TextInput
-              value={pin}
-              onChangeText={(txt) => setPin(txt.replace(/[^0-9]/g, ""))}
-              maxLength={4}
-              keyboardType="numeric"
-              secureTextEntry
-              placeholder={t.pinPlaceholder}
-              placeholderTextColor={theme.colors.muted}
-              style={styles.pinInput}
-            />
-            <View style={styles.pinButtonsRow}>
-              <Pressable
-                style={({ pressed }) => [
-                  styles.pinCancelBtn,
-                  pressed && styles.primaryBtnPressed,
-                ]}
-                onPress={() => setShowPin(false)}
-              >
-                <Text style={styles.pinCancelText}>{t.cancel}</Text>
-              </Pressable>
-              <Pressable
-                style={({ pressed }) => [
-                  styles.pinConfirmBtn,
-                  pressed && styles.primaryBtnPressed,
-                ]}
-                onPress={confirmPin}
-              >
-                <Text style={styles.pinConfirmText}>{t.confirm}</Text>
-              </Pressable>
-            </View>
-          </View>
-        ) : null}
       </ScrollView>
     </View>
   );
@@ -671,41 +559,6 @@ const makeStyles = (c: ReturnType<typeof getTheme>["colors"]) =>
       letterSpacing: 0.4,
       color: c.muted,
       paddingHorizontal: 10,
-    },
-
-    modeRow: {
-      marginTop: 10,
-      flexDirection: "row",
-      alignItems: "center",
-      gap: 10,
-      flexWrap: "wrap",
-    },
-    modeBadge: {
-      color: c.text,
-      fontWeight: "900",
-      letterSpacing: 0.4,
-      backgroundColor: c.segmentBg,
-      borderWidth: 1,
-      borderColor: c.border,
-      paddingVertical: 8,
-      paddingHorizontal: 12,
-      borderRadius: 999,
-      fontSize: 12,
-    },
-    modeBtn: {
-      backgroundColor: c.card,
-      borderRadius: 999,
-      paddingVertical: 10,
-      paddingHorizontal: 14,
-      borderWidth: 1,
-      borderColor: c.border,
-      ...(Platform.OS === "web" ? ({ cursor: "pointer" } as any) : null),
-    },
-    modeBtnText: {
-      color: c.text,
-      fontWeight: "900",
-      letterSpacing: 0.6,
-      fontSize: 12,
     },
 
     authCard: {
@@ -995,54 +848,4 @@ const makeStyles = (c: ReturnType<typeof getTheme>["colors"]) =>
       textAlign: "center",
     },
     segmentTextActive: { color: "white", letterSpacing: 0.8, textAlign: "center" },
-
-    pinBox: {
-      marginTop: 12,
-      width: "100%",
-      maxWidth: 420,
-      backgroundColor: c.card,
-      borderWidth: 1,
-      borderColor: c.border,
-      borderRadius: 18,
-      padding: 14,
-    },
-    pinTitle: {
-      color: c.text,
-      fontSize: 16,
-      fontWeight: "900",
-      letterSpacing: 0.6,
-      marginBottom: 10,
-    },
-    pinInput: {
-      borderWidth: 1,
-      borderColor: c.border,
-      backgroundColor: c.segmentBg,
-      color: c.text,
-      borderRadius: 12,
-      paddingVertical: 12,
-      paddingHorizontal: 12,
-      fontSize: 16,
-      fontWeight: "900",
-      letterSpacing: 6,
-      textAlign: "center",
-    },
-    pinButtonsRow: { flexDirection: "row", justifyContent: "space-between", marginTop: 12 },
-    pinCancelBtn: {
-      backgroundColor: c.card,
-      borderWidth: 1,
-      borderColor: c.border,
-      paddingVertical: 10,
-      paddingHorizontal: 14,
-      borderRadius: 999,
-    },
-    pinCancelText: { color: c.text, fontWeight: "900", letterSpacing: 0.6 },
-    pinConfirmBtn: {
-      backgroundColor: c.green,
-      borderWidth: 1,
-      borderColor: c.green,
-      paddingVertical: 10,
-      paddingHorizontal: 14,
-      borderRadius: 999,
-    },
-    pinConfirmText: { color: "white", fontWeight: "900", letterSpacing: 0.6 },
   });

@@ -1,3 +1,6 @@
+import { ContactEmail } from "../src/components/ContactEmail";
+import { useLots } from "../src/features/lots/lots-store";
+import { colors } from "../src/theme/tokens";
 import { useRouter } from "expo-router";
 import { useEffect, useRef, useState } from "react";
 import {
@@ -6,6 +9,7 @@ import {
   KeyboardAvoidingView,
   Platform,
   Pressable,
+  ScrollView,
   StyleSheet,
   Text,
   TextInput,
@@ -16,6 +20,9 @@ import { useAuth } from "../src/features/auth";
 import { supabase } from "../src/services/supabase";
 
 export default function LoginScreen() {
+  const { lang, themeName } = useLots();
+  const es = lang === "es";
+  const styles = themedStyles[themeName];
   const router = useRouter();
 
     const {
@@ -93,12 +100,12 @@ export default function LoginScreen() {
       !password
     ) {
       const message =
-        "Enter your email and password.";
+        (es ? "Escribe tu correo electrónico y tu contraseña." : "Enter your email and password.");
 
       setErrorMsg(message);
 
       notify(
-        "Missing information",
+        (es ? "Faltan datos" : "Missing information"),
         message
       );
 
@@ -108,7 +115,8 @@ export default function LoginScreen() {
     navigationStartedRef.current = false;
 
     setBusy(true);
-    setStatus("Signing in securely...");
+    setStatus((es ? "Iniciando sesión…" : "Signing in securely..."));
+    let timer: ReturnType<typeof setTimeout> | undefined;
 
     try {
       const loginPromise =
@@ -120,7 +128,7 @@ export default function LoginScreen() {
       const timeoutPromise =
         new Promise<never>(
           (_, reject) => {
-            setTimeout(
+            timer = setTimeout(
               () => {
                 reject(
                   new Error(
@@ -158,7 +166,7 @@ export default function LoginScreen() {
       }
 
       setStatus(
-        "Loading your AgriTrace workspace..."
+        (es ? "Abriendo tu espacio de CampoTrace…" : "Loading your CampoTrace workspace...")
       );
 
       
@@ -174,19 +182,23 @@ export default function LoginScreen() {
         return;
       }
 
-      const message =
-        error instanceof Error
-          ? error.message
-          : "Unable to sign in.";
+      const reason = error instanceof Error ? error.message : "";
+      const message = reason.startsWith("Login timed out") || /network|fetch/i.test(reason)
+        ? (es ? "Revisa tu conexión e inténtalo de nuevo." : "Check your connection and try again.")
+        : /email not confirmed/i.test(reason)
+        ? (es ? "Confirma tu correo antes de iniciar sesión." : "Confirm your email before signing in.")
+        : (es ? "No pudimos iniciar sesión. Revisa el correo y la contraseña." : "Unable to log in. Check your email and password.");
 
       setBusy(false);
       setStatus("");
       setErrorMsg(message);
 
       notify(
-        "Login error",
+        (es ? "Error al iniciar sesión" : "Login error"),
         message
       );
+    } finally {
+      if (timer !== undefined) clearTimeout(timer);
     }
   }
 
@@ -210,23 +222,23 @@ export default function LoginScreen() {
       })}
       style={styles.screen}
     >
+      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.content}>
       <View style={styles.card}>
-        <Pressable
+        <Pressable accessibilityRole="button"
           onPress={goHome}
           disabled={busy}
         >
           <Text style={styles.brand}>
-            AgriTrace
+            CampoTrace
           </Text>
         </Pressable>
 
         <Text style={styles.title}>
-          Welcome back
+          {es ? "Bienvenido de nuevo" : "Welcome back"}
         </Text>
 
         <Text style={styles.subtitle}>
-          Sign in to manage your agricultural
-          traceability workspace.
+          {es ? "Inicia sesión para gestionar tu espacio de trazabilidad agrícola." : "Sign in to manage your agricultural traceability workspace."}
         </Text>
 
         {status ? (
@@ -242,7 +254,7 @@ export default function LoginScreen() {
         ) : null}
 
         {errorMsg ? (
-          <View style={styles.errorBox}>
+          <View accessibilityRole="alert" style={styles.errorBox}>
             <Text
               style={styles.errorText}
             >
@@ -253,10 +265,11 @@ export default function LoginScreen() {
 
         <View style={styles.field}>
           <Text style={styles.label}>
-            Email
+            {es ? "Correo electrónico" : "Email"}
           </Text>
 
           <TextInput
+            accessibilityLabel={es ? "Correo electrónico" : "Email"}
             value={email}
             onChangeText={setEmail}
             autoCapitalize="none"
@@ -264,6 +277,7 @@ export default function LoginScreen() {
             keyboardType="email-address"
             autoComplete="email"
             placeholder="you@email.com"
+            placeholderTextColor={colors[themeName].textSecondary}
             style={styles.input}
             editable={!busy}
           />
@@ -271,10 +285,11 @@ export default function LoginScreen() {
 
         <View style={styles.field}>
           <Text style={styles.label}>
-            Password
+            {es ? "Contraseña" : "Password"}
           </Text>
 
           <TextInput
+            accessibilityLabel={es ? "Contraseña" : "Password"}
             value={password}
             onChangeText={setPassword}
             secureTextEntry
@@ -282,6 +297,7 @@ export default function LoginScreen() {
             autoCorrect={false}
             autoComplete="password"
             placeholder="••••••••"
+            placeholderTextColor={colors[themeName].textSecondary}
             style={styles.input}
             editable={!busy}
             onSubmitEditing={() => {
@@ -290,7 +306,7 @@ export default function LoginScreen() {
           />
         </View>
 
-        <Pressable
+        <Pressable accessibilityRole="button"
           onPress={() => {
             void onLogin();
           }}
@@ -307,7 +323,7 @@ export default function LoginScreen() {
             <Text
               style={styles.buttonText}
             >
-              Log in
+              {es ? "Iniciar sesión" : "Log in"}
             </Text>
           )}
         </Pressable>
@@ -316,59 +332,62 @@ export default function LoginScreen() {
           <Text
             style={styles.footerText}
           >
-            Don't have an account?
+            {es ? "¿No tienes cuenta?" : "Don't have an account?"}
           </Text>
 
-          <Pressable
+          <Pressable accessibilityRole="button"
             onPress={goSignup}
             disabled={busy}
           >
             <Text style={styles.link}>
-              Create one
+              {es ? "Crea una cuenta" : "Create one"}
             </Text>
           </Pressable>
         </View>
+        <ContactEmail channel="support" lang={lang} color={colors[themeName].accentText}
+          label={es ? "¿Necesitas ayuda para entrar?" : "Need help signing in?"} />
       </View>
+      </ScrollView>
     </KeyboardAvoidingView>
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (isDark: boolean) => StyleSheet.create({
   screen: {
     flex: 1,
-    justifyContent: "center",
-    alignItems: "center",
-    padding: 24,
-    backgroundColor: "#F7F8F4",
+    backgroundColor: (isDark ? colors.dark.background : "#F7F8F4"),
+  },
+  content: {
+    flexGrow: 1, justifyContent:"center", alignItems:"center", padding: 16,
   },
 
   card: {
     width: "100%",
     maxWidth: 520,
     borderWidth: 1,
-    borderColor: "#DDE3DA",
+    borderColor: (isDark ? colors.dark.border : "#DDE3DA"),
     borderRadius: 22,
-    padding: 28,
+    padding: 20,
     gap: 18,
-    backgroundColor: "#FFFFFF",
+    backgroundColor: (isDark ? colors.dark.surface : "#FFFFFF"),
   },
 
   brand: {
     fontSize: 20,
     fontWeight: "900",
-    color: "#173B2B",
+    color: (isDark ? colors.dark.accentText : "#173B2B"),
   },
 
   title: {
-    fontSize: 32,
+    fontSize: 28,
     fontWeight: "900",
-    color: "#132A20",
+    color: (isDark ? colors.dark.text : "#132A20"),
   },
 
   subtitle: {
     fontSize: 15,
     lineHeight: 22,
-    color: "#65736B",
+    color: (isDark ? colors.dark.textSecondary : "#65736B"),
   },
 
   field: {
@@ -378,19 +397,19 @@ const styles = StyleSheet.create({
   label: {
     fontSize: 13,
     fontWeight: "700",
-    color: "#36483E",
+    color: (isDark ? colors.dark.textSecondary : "#36483E"),
   },
 
   input: {
     minHeight: 50,
     borderWidth: 1,
-    borderColor: "#D7DDD8",
+    borderColor: (isDark ? colors.dark.border : "#D7DDD8"),
     borderRadius: 12,
     paddingHorizontal: 14,
     paddingVertical: 12,
     fontSize: 16,
-    color: "#15251D",
-    backgroundColor: "#FFFFFF",
+    color: (isDark ? colors.dark.text : "#15251D"),
+    backgroundColor: (isDark ? colors.dark.surface : "#FFFFFF"),
   },
 
   statusRow: {
@@ -399,26 +418,26 @@ const styles = StyleSheet.create({
     gap: 10,
     padding: 12,
     borderRadius: 12,
-    backgroundColor: "#F1F5F2",
+    backgroundColor: (isDark ? colors.dark.surfaceSecondary : "#F1F5F2"),
   },
 
   status: {
     flex: 1,
     fontSize: 13,
     fontWeight: "700",
-    color: "#52645A",
+    color: (isDark ? colors.dark.textSecondary : "#52645A"),
   },
 
   errorBox: {
     borderWidth: 1,
-    borderColor: "#E4B8B8",
-    backgroundColor: "#FFF4F4",
+    borderColor: (isDark ? colors.dark.error : "#E4B8B8"),
+    backgroundColor: (isDark ? colors.dark.surfaceSecondary : "#FFF4F4"),
     padding: 12,
     borderRadius: 12,
   },
 
   errorText: {
-    color: "#9F2727",
+    color: (isDark ? colors.dark.error : "#9F2727"),
     fontWeight: "700",
     lineHeight: 19,
   },
@@ -450,11 +469,13 @@ const styles = StyleSheet.create({
   },
 
   footerText: {
-    color: "#68756E",
+    color: (isDark ? colors.dark.textSecondary : "#68756E"),
   },
 
   link: {
-    color: "#173B2B",
+    color: (isDark ? colors.dark.accentText : "#173B2B"),
     fontWeight: "800",
   },
 });
+
+const themedStyles = { light: makeStyles(false), dark: makeStyles(true) };

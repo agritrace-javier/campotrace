@@ -1,4 +1,4 @@
-// app/storage.ts
+import { previousStorageKey } from "./previousBrand";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { Platform } from "react-native";
 
@@ -18,7 +18,7 @@ function getLocalStorage(): Storage | null {
     const ls = (globalThis as any).localStorage as Storage;
 
     // ✅ Test write to ensure it actually works (can throw)
-    const testKey = "__agritrace_storage_test__";
+    const testKey = "__campotrace_storage_test__";
     ls.setItem(testKey, "1");
     ls.removeItem(testKey);
 
@@ -29,6 +29,19 @@ function getLocalStorage(): Storage | null {
 }
 
 export async function storageGet(key: string): Promise<string | null> {
+  const current = await readStoredValue(key);
+  if (current !== null) return current;
+  const previous = previousStorageKey(key);
+  if (!previous) return null;
+  const saved = await readStoredValue(previous);
+  if (saved === null) return null;
+  const latest = await readStoredValue(key);
+  if (latest !== null) return latest;
+  await storageSet(key, saved);
+  return saved;
+}
+
+async function readStoredValue(key: string): Promise<string | null> {
   try {
     if (isWeb) {
       const ls = getLocalStorage();
@@ -65,6 +78,12 @@ export async function storageSet(key: string, value: string): Promise<void> {
 }
 
 export async function storageRemove(key: string): Promise<void> {
+  const previous = previousStorageKey(key);
+  if (previous) await removeStoredValue(previous);
+  await removeStoredValue(key);
+}
+
+async function removeStoredValue(key: string): Promise<void> {
   try {
     if (isWeb) {
       const ls = getLocalStorage();

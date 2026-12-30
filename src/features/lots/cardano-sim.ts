@@ -1,6 +1,5 @@
-// app/starknet-sim.ts
 
-export type StarknetSimPayload = {
+export type CardanoSimPayload = {
   lotId: string;
   hashHex: string;
   payload: string;
@@ -10,11 +9,9 @@ export type StarknetSimPayload = {
  * ✅ Permitimos SIM explícitamente
  * (para MVP / grants / demo sin wallet real)
  */
-export type StarknetNetwork = "SIM" | "starknet-sepolia" | "starknet-mainnet";
-
-export type StarknetSimResult = {
+export type CardanoSimResult = {
   ok: boolean;
-  network: StarknetNetwork;
+  network: "cardano-sim";
   txHash: string;
   blockNumber: number;
   timestamp: number;
@@ -76,9 +73,9 @@ function fakeBlockNumber(seed: string) {
   return 900000 + (n % 50000); // 900k .. 949,999
 }
 
-export async function verifyOnStarknetSim(
-  input: StarknetSimPayload
-): Promise<StarknetSimResult> {
+export async function verifyOnCardanoSim(
+  input: CardanoSimPayload
+): Promise<CardanoSimResult> {
   // Simulate network latency
   await sleep(650);
 
@@ -87,11 +84,11 @@ export async function verifyOnStarknetSim(
 
   return {
     ok: true,
-    network: "SIM",
+    network: "cardano-sim",
     txHash,
     blockNumber: fakeBlockNumber(seed),
     timestamp: Date.now(),
     note:
-      "SIMULATION ONLY: This is an MVP demo. In production, the lot hash will be anchored on Starknet via a smart contract transaction.",
+      "SIMULATION ONLY: This is an MVP demo. In production, the lot hash will be anchored in a Cardano transaction.",
   };
 }

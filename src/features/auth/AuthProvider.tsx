@@ -1,3 +1,4 @@
+import { clearCreateLotDrafts } from "../lots/createLotDraft";
 import type { Session, User } from "@supabase/supabase-js";
 import React, {
   createContext,
@@ -378,6 +379,7 @@ export function AuthProvider({
           return;
         }
 
+        if (event === "SIGNED_OUT") clearCreateLotDrafts();
         setSession(nextSession);
 
         const nextUserId =

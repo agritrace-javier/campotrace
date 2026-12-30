@@ -1,3 +1,4 @@
+import { isStoredPhoto } from "./photoAccess";
 import React, {
   createContext,
   useContext,
@@ -5,24 +6,22 @@ import React, {
   useRef,
   useState,
 } from "react";
-import { useAuth } from "../src/features/auth";
+import { useAuth } from "../auth";
 import {
   createOrganizationLot,
   getLotsByOrganization,
   updateOrganizationLot,
-} from "../src/features/lots/lotsService";
+} from "./lotsService";
 import type {
   OrganizationLot,
   UpdateLotInput,
-} from "../src/features/lots/lotsService";
-import type { Lang } from "./i18n";
+} from "./lotsService";
+import type { Lang } from "../../constants/i18n";
 import type { Lot } from "./lots";
 import { uploadLotPhotosIfNeeded } from "./lots-remote";
-import { storageGet, storageSet } from "./storage";
-import { supabase } from "./supabase";
-import type { ThemeName } from "./theme";
-
-type Mode = "client" | "operator";
+import { storageGet, storageRemove, storageSet } from "../../utils/storage";
+import { supabase } from "../../services/supabase/client";
+import type { ThemeName } from "../../theme/preferences";
 
 export type LotProof = {
   lotId: string;
@@ -45,18 +44,16 @@ type LotsContextValue = {
   refreshLots: () => Promise<void>;
   addLot: (lot: Lot) => void;
   saveLot: (lot: Lot) => Promise<SaveLotResult>;
-  updateLot: (id: string, patch: Partial<Lot>) => Promise<SaveLotResult>;
+  updateLot: (id: string, patch: Partial<Lot>, allocation?: UpdateLotInput["allocation"]) => Promise<SaveLotResult>;
   deleteLot: (id: string) => Promise<void>;
   getLotById: (id: string) => Lot | undefined;
   resetLots: () => void;
-  mode: Mode;
-  enterOperatorWithPin: (pin: string) => boolean;
-  exitToClient: () => void;
   lang: Lang;
   setLang: (lang: Lang) => void;
   themeName: ThemeName;
   setThemeName: (theme: ThemeName) => void;
   proofs: ProofStore;
+  proofsReady: boolean;
   getProofByLotId: (id: string) => LotProof | undefined;
   setProofForLot: (proof: LotProof) => void;
   clearProofForLot: (id: string) => void;
@@ -64,9 +61,8 @@ type LotsContextValue = {
 };
 
 const LotsContext = createContext<LotsContextValue | null>(null);
-const MODE_KEY = "agritrace_mode_v1";
-const LANG_KEY = "agritrace_lang_v1";
-const THEME_KEY = "agritrace_theme_v1";
+const LANG_KEY = "campotrace_lang_v1";
+const THEME_KEY = "campotrace_theme_v1";
 
 function normalizeId(id: string): string {
   return id.trim().toUpperCase();
@@ -140,7 +136,7 @@ async function preparePhotos(lot: Lot): Promise<string[]> {
 
   if (
     photos.length !== original.length ||
-    photos.some((uri) => !/^https?:\/\//i.test(uri))
+    photos.some((uri) => !isStoredPhoto(uri))
   ) {
     throw new Error(
       "Some photos could not be uploaded. The lot was not saved. Please retry."
@@ -190,7 +186,6 @@ function ScopedLotsProvider({
   const [lots, setLots] = useState<OrganizationLot[]>([]);
   const [isLoadingLots, setIsLoadingLots] = useState(!!organizationId);
   const [lotsError, setLotsError] = useState<string | null>(null);
-  const [mode, setMode] = useState<Mode>("client");
   const [lang, setLang] = useState<Lang>("en");
   const [themeName, setThemeName] = useState<ThemeName>("dark");
   const [prefsReady, setPrefsReady] = useState(false);
@@ -209,7 +204,7 @@ function ScopedLotsProvider({
 
   const proofKey =
     userId && organizationId
-      ? `agritrace_proofs_org_v2:${userId}:${organizationId}`
+      ? `campotrace_proofs_org_v2:${userId}:${organizationId}`
       : null;
 
   const refreshLots = async (): Promise<void> => {
@@ -267,16 +262,14 @@ function ScopedLotsProvider({
   useEffect(() => {
     let cancelled = false;
 
+    // Discard the obsolete local preference. Permissions come from membership.
+    void storageRemove("campotrace_mode_v1");
     void Promise.all([
-      storageGet(MODE_KEY),
       storageGet(LANG_KEY),
       storageGet(THEME_KEY),
     ])
-      .then(([savedMode, savedLang, savedTheme]) => {
+      .then(([savedLang, savedTheme]) => {
         if (cancelled) return;
-        if (savedMode === "client" || savedMode === "operator") {
-          setMode(savedMode);
-        }
         if (savedLang === "en" || savedLang === "es") setLang(savedLang);
         if (savedTheme === "light" || savedTheme === "dark") {
           setThemeName(savedTheme);
@@ -297,13 +290,12 @@ function ScopedLotsProvider({
   useEffect(() => {
     if (!prefsReady) return;
     void Promise.all([
-      storageSet(MODE_KEY, mode),
       storageSet(LANG_KEY, lang),
       storageSet(THEME_KEY, themeName),
     ]).catch((error) => {
       console.warn("[Lots preferences]", errorMessage(error));
     });
-  }, [prefsReady, mode, lang, themeName]);
+  }, [prefsReady, lang, themeName]);
 
   useEffect(() => {
     let cancelled = false;
@@ -393,6 +385,7 @@ function ScopedLotsProvider({
         throw new Error("A harvest from the active organization is required.");
       }
 
+      if (lot.allocation_quantity == null || !lot.allocation_unit) throw new Error("CT69_REQUIRED");
       const photos = await preparePhotos(lot);
       await checkAccess("create");
 
@@ -400,6 +393,8 @@ function ScopedLotsProvider({
         id: lot.id,
         organization_id: organizationId!,
         harvest_id: lot.harvest_id,
+        allocation_quantity: lot.allocation_quantity,
+        allocation_unit: lot.allocation_unit,
         product_en: lot.product_en,
         product_es: lot.product_es,
         origin: lot.origin,
@@ -426,7 +421,7 @@ function ScopedLotsProvider({
 
   const updateLot = async (
     id: string,
-    patch: Partial<Lot>
+    patch: Partial<Lot>, allocation?: UpdateLotInput["allocation"]
   ): Promise<SaveLotResult> => {
     if (mutationBusy.current) {
       return { ok: false, error: "Another lot operation is in progress." };
@@ -451,6 +446,10 @@ function ScopedLotsProvider({
       }
 
       const input: UpdateLotInput = {};
+      if (allocation) {
+        if ((lot.allocation_quantity ?? null) !== allocation.previous) throw new Error("CT69_STALE");
+        input.allocation = allocation;
+      }
       if (patch.product_en !== undefined) input.product_en = patch.product_en;
       if (patch.product_es !== undefined) input.product_es = patch.product_es;
       if (patch.origin !== undefined) input.origin = patch.origin;
@@ -462,6 +461,9 @@ function ScopedLotsProvider({
       if (patch.is_active !== undefined) input.is_active = patch.is_active;
       if (patch.is_public !== undefined) input.is_public = patch.is_public;
       if (patch.photos !== undefined) {
+        if (lot.photos?.some(uri => !isStoredPhoto(uri))) {
+          throw new Error("Revisa las fotos antiguas antes de editar / Review legacy photos before editing");
+        }
         input.photos = await preparePhotos({ ...lot, photos: patch.photos });
       }
 
@@ -522,18 +524,12 @@ function ScopedLotsProvider({
     resetLots: () => {
       void refreshLots();
     },
-    mode,
-    enterOperatorWithPin: (pin) => {
-      if (pin !== "1616") return false;
-      setMode("operator");
-      return true;
-    },
-    exitToClient: () => setMode("client"),
     lang,
     setLang,
     themeName,
     setThemeName,
     proofs,
+    proofsReady,
     getProofByLotId: (id) => proofs[normalizeId(id)],
     setProofForLot: (proof) => {
       if (!proofsReady || !mounted.current || !getLotById(proof.lotId)) return;

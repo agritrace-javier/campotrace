@@ -1,15 +1,22 @@
 {
   "expo": {
-    "name": "agritrace",
+    "name": "CampoTrace",
     "slug": "agritrace",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
-    "scheme": "agritrace",
+    "scheme": "campotrace",
     "userInterfaceStyle": "automatic",
-    "newArchEnabled": true,
     "extra": {
-      "publicBaseUrl": ""
+      "publicBaseUrl": "https://campotrace.com",
+      "router": {
+        "asyncRoutes": {
+          "web": "production"
+        }
+      },
+      "eas": {
+        "projectId": "b2d8c260-61b9-40cd-9db7-255c5ca5bc43"
+      }
     },
     "ios": {
       "supportsTablet": true
@@ -21,7 +28,6 @@
         "backgroundImage": "./assets/images/android-icon-background.png",
         "monochromeImage": "./assets/images/android-icon-monochrome.png"
       },
-      "edgeToEdgeEnabled": true,
       "predictiveBackGestureEnabled": false
     },
     "web": {
@@ -29,7 +35,14 @@
       "favicon": "./assets/images/favicon.png"
     },
     "plugins": [
-      "expo-router",
+      [
+        "expo-router",
+        {
+          "asyncRoutes": {
+            "web": "production"
+          }
+        }
+      ],
       [
         "expo-splash-screen",
         {
@@ -43,11 +56,15 @@
         }
       ],
       "expo-font",
-      "expo-web-browser"
+      "expo-web-browser",
+      "expo-image",
+      "expo-sharing",
+      "expo-status-bar"
     ],
     "experiments": {
       "typedRoutes": true,
       "reactCompiler": true
-    }
+    },
+    "owner": "bambam96"
   }
 }

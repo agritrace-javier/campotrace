@@ -1,16 +1,16 @@
-# AgriTrace – 3–5 Minute Demo Script (Grant Review)
+# CampoTrace – 3–5 Minute Demo Script (Grant Review)
 
 ## Goal (What reviewers should see)
-AgriTrace is a real-time traceability MVP where:
+CampoTrace is a real-time traceability MVP where:
 - Supabase is the single source of truth (Postgres)
 - Web + Mobile stay in sync in real time (Supabase Realtime)
 - Photo evidence is stored in Supabase Storage and linked to each Lot (photos[])
-- (Optional) Lots can be integrity-verified via a deterministic hash anchored to Starknet (sim/MVP)
+- (Optional) The MVP computes a deterministic lot hash and simulates anchoring it on Cardano
 
 ---
 
 ## Setup (10 seconds)
-- Open AgriTrace Web (Catalog)
+- Open CampoTrace Web (Catalog)
 - Open Supabase dashboard:
   - Table Editor → `public.lots`
   - Storage → bucket `lot-photos`
@@ -75,18 +75,18 @@ AgriTrace is a real-time traceability MVP where:
 
 ---
 
-### 5) (Optional) Integrity Proof via Starknet (20–40s)
+### 5) (Optional) Integrity Proof via Cardano (20–40s)
 **Action**
 - Show the lot hash / txHash output (SIM/MVP).
 
 **Narration**
-“For integrity, AgriTrace computes a deterministic hash of the lot payload and can anchor it to Starknet. This makes records tamper-evident and verifiable.”
+“For integrity, CampoTrace computes a deterministic hash of the lot payload and simulates Cardano anchoring. A real on-chain anchor is planned.”
 
 ---
 
 ## End (10 seconds)
 **Narration**
-“This concludes the MVP demo: multi-client realtime sync, cloud persistence, and photo evidence—ready to evolve into Starknet-anchored integrity proofs and expanded traceability workflows.”
+“This concludes the MVP demo: multi-client realtime sync, cloud persistence, and photo evidence—ready to evolve into Cardano-anchored integrity proofs and expanded traceability workflows.”
 
 ---
 

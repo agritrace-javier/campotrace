@@ -1,3 +1,6 @@
+import { LegalCheck, LegalModal, legal, type LegalDoc } from "../src/CampoTraceLegal";
+import { useLots } from "../src/features/lots/lots-store";
+import { colors } from "../src/theme/tokens";
 import { useRouter } from "expo-router";
 import { useState } from "react";
 import {
@@ -16,7 +19,15 @@ import {
 import { supabase } from "../src/services/supabase";
 
 export default function SignupScreen() {
+  const { lang, themeName } = useLots();
+  const es = lang === "es";
+  const styles = themedStyles[themeName];
   const router = useRouter();
+  const [doc,setDoc] = useState<LegalDoc|null>(null);
+  const [termsOK,setTermsOK] = useState(false);
+  const [noticeRead,setNoticeRead] = useState(false);
+  const ready = termsOK && noticeRead;
+  const w = legal[lang];
 
   const [firstName, setFirstName] = useState("");
   const [lastName, setLastName] = useState("");
@@ -52,7 +63,7 @@ export default function SignupScreen() {
   };
 
   async function onSignup() {
-    if (busy) return;
+    if (busy || !ready || doc) return;
 
     const normalizedEmail =
       email.trim().toLowerCase();
@@ -82,12 +93,12 @@ export default function SignupScreen() {
       !confirmPassword
     ) {
       const message =
-        "Please complete all fields.";
+        (es ? "Completa todos los campos." : "Please complete all fields.");
 
       setErrorMsg(message);
 
       notify(
-        "Missing information",
+        (es ? "Faltan datos" : "Missing information"),
         message
       );
 
@@ -96,12 +107,12 @@ export default function SignupScreen() {
 
     if (password.length < 8) {
       const message =
-        "Your password must contain at least 8 characters.";
+        (es ? "La contraseña debe tener al menos 8 caracteres." : "Your password must contain at least 8 characters.");
 
       setErrorMsg(message);
 
       notify(
-        "Password too short",
+        (es ? "Contraseña demasiado corta" : "Password too short"),
         message
       );
 
@@ -110,12 +121,12 @@ export default function SignupScreen() {
 
     if (password !== confirmPassword) {
       const message =
-        "The passwords do not match.";
+        (es ? "Las contraseñas no coinciden." : "The passwords do not match.");
 
       setErrorMsg(message);
 
       notify(
-        "Password mismatch",
+        (es ? "Revisa tu contraseña" : "Password mismatch"),
         message
       );
 
@@ -123,7 +134,7 @@ export default function SignupScreen() {
     }
 
     setBusy(true);
-    setStatus("Creating your account...");
+    setStatus((es ? "Creando tu cuenta…" : "Creating your account..."));
 
     try {
       const {
@@ -161,8 +172,8 @@ export default function SignupScreen() {
         setStatus("");
 
         notify(
-          "Check your email",
-          "Your AgriTrace account was created. Confirm your email address, then return to log in."
+          (es ? "Revisa tu correo" : "Check your email"),
+          (es ? "Si recibes un correo de confirmación, abre el enlace y luego inicia sesión." : "If you receive a confirmation email, follow its link and then log in.")
         );
 
         router.replace("/login");
@@ -170,7 +181,7 @@ export default function SignupScreen() {
       }
 
       setStatus(
-        "Account created successfully..."
+        (es ? "Cuenta creada." : "Account created successfully...")
       );
 
       /*
@@ -191,17 +202,16 @@ export default function SignupScreen() {
 
       router.replace("/dashboard");
     } catch (error) {
-      const message =
-        error instanceof Error
-          ? error.message
-          : "Unable to create your account.";
+      const message = es
+        ? "No pudimos crear la cuenta. Revisa los datos y la conexión. Si ya tienes cuenta, inicia sesión."
+        : "Could not create the account. Check your details and connection. If you already have an account, log in.";
 
       setBusy(false);
       setStatus("");
       setErrorMsg(message);
 
       notify(
-        "Signup error",
+        (es ? "Error de registro" : "Signup error"),
         message
       );
     }
@@ -234,26 +244,37 @@ export default function SignupScreen() {
         keyboardShouldPersistTaps="handled"
       >
         <View style={styles.card}>
-          <Pressable
+          <Pressable accessibilityRole="button"
             onPress={goHome}
             disabled={busy}
           >
             <Text style={styles.brand}>
-              AgriTrace
+              CampoTrace
             </Text>
           </Pressable>
 
           <View style={styles.heading}>
             <Text style={styles.title}>
-              Create your account
+              {es ? "Crea tu cuenta" : "Create your account"}
             </Text>
 
             <Text style={styles.subtitle}>
-              Start building trusted agricultural
-              records from farm to buyer.
+              {es ? "Crea registros agrícolas confiables desde la finca hasta el comprador." : "Start building trusted agricultural records from farm to buyer."}
             </Text>
           </View>
 
+          <View style={{gap:6}}>
+            <Text style={[styles.label,{color:colors[themeName].accentText}]}>{w.revision}</Text>
+            <Text style={styles.subtitle}>{w.notice}</Text>
+            <View style={{flexDirection:"row",flexWrap:"wrap",columnGap:18}}>
+              {(["privacy","terms"] as const).map(id=>
+                <Pressable key={id} disabled={busy} accessibilityRole="button"
+                  style={{minHeight:44,justifyContent:"center"}} onPress={()=>setDoc(id)}>
+                  <Text style={[styles.link,{textDecorationLine:"underline"}]}>{w[id]}</Text>
+                </Pressable>
+              )}
+            </View>
+          </View>
           {status ? (
             <View style={styles.statusRow}>
               <ActivityIndicator
@@ -267,7 +288,7 @@ export default function SignupScreen() {
           ) : null}
 
           {errorMsg ? (
-            <View style={styles.errorBox}>
+            <View accessibilityRole="alert" style={styles.errorBox}>
               <Text
                 style={styles.errorText}
               >
@@ -279,14 +300,16 @@ export default function SignupScreen() {
           <View style={styles.nameRow}>
             <View style={styles.nameField}>
               <Text style={styles.label}>
-                First name
+                {es ? "Nombre" : "First name"}
               </Text>
 
               <TextInput
+                accessibilityLabel={es ? "Nombre" : "First name"}
                 value={firstName}
                 onChangeText={setFirstName}
                 placeholder="John"
                 autoComplete="given-name"
+                placeholderTextColor={colors[themeName].textSecondary}
                 style={styles.input}
                 editable={!busy}
               />
@@ -294,14 +317,16 @@ export default function SignupScreen() {
 
             <View style={styles.nameField}>
               <Text style={styles.label}>
-                Last name
+                {es ? "Apellido" : "Last name"}
               </Text>
 
               <TextInput
+                accessibilityLabel={es ? "Apellido" : "Last name"}
                 value={lastName}
                 onChangeText={setLastName}
                 placeholder="Doe"
                 autoComplete="family-name"
+                placeholderTextColor={colors[themeName].textSecondary}
                 style={styles.input}
                 editable={!busy}
               />
@@ -310,13 +335,15 @@ export default function SignupScreen() {
 
           <View style={styles.field}>
             <Text style={styles.label}>
-              Company / Farm
+              {es ? "Empresa o finca" : "Company / Farm"}
             </Text>
 
             <TextInput
+              accessibilityLabel={es ? "Empresa o finca" : "Company or farm"}
               value={workplace}
               onChangeText={setWorkplace}
-              placeholder="Santa Ana Coffee Farm"
+              placeholder={es ? "Finca Santa Ana" : "Santa Ana Coffee Farm"}
+              placeholderTextColor={colors[themeName].textSecondary}
               style={styles.input}
               editable={!busy}
             />
@@ -324,15 +351,17 @@ export default function SignupScreen() {
 
           <View style={styles.field}>
             <Text style={styles.label}>
-              Phone
+              {es ? "Teléfono" : "Phone"}
             </Text>
 
             <TextInput
+              accessibilityLabel={es ? "Teléfono" : "Phone"}
               value={phone}
               onChangeText={setPhone}
               placeholder="+1 555 000 0000"
               keyboardType="phone-pad"
               autoComplete="tel"
+              placeholderTextColor={colors[themeName].textSecondary}
               style={styles.input}
               editable={!busy}
             />
@@ -340,10 +369,11 @@ export default function SignupScreen() {
 
           <View style={styles.field}>
             <Text style={styles.label}>
-              Email
+              {es ? "Correo electrónico" : "Email"}
             </Text>
 
             <TextInput
+              accessibilityLabel={es ? "Correo electrónico" : "Email"}
               value={email}
               onChangeText={setEmail}
               autoCapitalize="none"
@@ -351,6 +381,7 @@ export default function SignupScreen() {
               keyboardType="email-address"
               autoComplete="email"
               placeholder="you@email.com"
+              placeholderTextColor={colors[themeName].textSecondary}
               style={styles.input}
               editable={!busy}
             />
@@ -358,17 +389,19 @@ export default function SignupScreen() {
 
           <View style={styles.field}>
             <Text style={styles.label}>
-              Password
+              {es ? "Contraseña" : "Password"}
             </Text>
 
             <TextInput
+              accessibilityLabel={es ? "Contraseña" : "Password"}
               value={password}
               onChangeText={setPassword}
               secureTextEntry
               autoCapitalize="none"
               autoCorrect={false}
               autoComplete="new-password"
-              placeholder="Minimum 8 characters"
+              placeholder={es ? "Mínimo de 8 caracteres" : "Minimum 8 characters"}
+              placeholderTextColor={colors[themeName].textSecondary}
               style={styles.input}
               editable={!busy}
             />
@@ -376,17 +409,19 @@ export default function SignupScreen() {
 
           <View style={styles.field}>
             <Text style={styles.label}>
-              Confirm password
+              {es ? "Confirma la contraseña" : "Confirm password"}
             </Text>
 
             <TextInput
+              accessibilityLabel={es ? "Confirmar contraseña" : "Confirm password"}
               value={confirmPassword}
               onChangeText={setConfirmPassword}
               secureTextEntry
               autoCapitalize="none"
               autoCorrect={false}
               autoComplete="new-password"
-              placeholder="Enter your password again"
+              placeholder={es ? "Escribe la contraseña de nuevo" : "Enter your password again"}
+              placeholderTextColor={colors[themeName].textSecondary}
               style={styles.input}
               editable={!busy}
               onSubmitEditing={() => {
@@ -395,14 +430,25 @@ export default function SignupScreen() {
             />
           </View>
 
-          <Pressable
+          <View style={{gap:4,borderTopWidth:1,borderColor:colors[themeName].border,paddingTop:10}}>
+            <LegalCheck theme={themeName} checked={termsOK} label={w.accepted}
+              disabled={busy} toggle={()=>setTermsOK(v=>!v)}/>
+            <LegalCheck theme={themeName} checked={noticeRead} label={w.seen}
+              disabled={busy} toggle={()=>setNoticeRead(v=>!v)}/>
+            {!ready && <Text accessibilityLiveRegion="polite" style={styles.subtitle}>{es ?
+              "Marca ambas casillas para habilitar el registro." :
+              "Check both boxes to enable signup."}</Text>}
+          </View>
+
+          <Pressable accessibilityRole="button"
             onPress={() => {
               void onSignup();
             }}
-            disabled={busy}
+            disabled={busy || !ready}
+            accessibilityState={{disabled:busy || !ready}}
             style={({ pressed }) => [
               styles.button,
-              (busy || pressed) &&
+              (busy || !ready || pressed) &&
                 styles.buttonPressed,
             ]}
           >
@@ -412,7 +458,7 @@ export default function SignupScreen() {
               <Text
                 style={styles.buttonText}
               >
-                Create account
+                {es ? "Crear cuenta" : "Create account"}
               </Text>
             )}
           </Pressable>
@@ -421,52 +467,54 @@ export default function SignupScreen() {
             <Text
               style={styles.footerText}
             >
-              Already have an account?
+              {es ? "¿Ya tienes cuenta?" : "Already have an account?"}
             </Text>
 
-            <Pressable
+            <Pressable accessibilityRole="button"
               onPress={goLogin}
               disabled={busy}
             >
               <Text style={styles.link}>
-                Log in
+                {es ? "Iniciar sesión" : "Log in"}
               </Text>
             </Pressable>
           </View>
         </View>
       </ScrollView>
+      {doc && <LegalModal key={doc} doc={doc} lang={lang} theme={themeName}
+        close={()=>setDoc(null)} open={setDoc}/>}
     </KeyboardAvoidingView>
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (isDark: boolean) => StyleSheet.create({
   screen: {
     flex: 1,
-    backgroundColor: "#F7F8F4",
+    backgroundColor: (isDark ? colors.dark.background : "#F7F8F4"),
   },
 
   scrollContent: {
     flexGrow: 1,
     justifyContent: "center",
     alignItems: "center",
-    padding: 24,
+    padding: 16,
   },
 
   card: {
     width: "100%",
     maxWidth: 620,
     borderWidth: 1,
-    borderColor: "#DDE3DA",
+    borderColor: (isDark ? colors.dark.border : "#DDE3DA"),
     borderRadius: 22,
-    padding: 28,
+    padding: 20,
     gap: 18,
-    backgroundColor: "#FFFFFF",
+    backgroundColor: (isDark ? colors.dark.surface : "#FFFFFF"),
   },
 
   brand: {
     fontSize: 20,
     fontWeight: "900",
-    color: "#173B2B",
+    color: (isDark ? colors.dark.accentText : "#173B2B"),
   },
 
   heading: {
@@ -474,15 +522,15 @@ const styles = StyleSheet.create({
   },
 
   title: {
-    fontSize: 32,
+    fontSize: 28,
     fontWeight: "900",
-    color: "#132A20",
+    color: (isDark ? colors.dark.text : "#132A20"),
   },
 
   subtitle: {
     fontSize: 15,
     lineHeight: 22,
-    color: "#65736B",
+    color: (isDark ? colors.dark.textSecondary : "#65736B"),
   },
 
   nameRow: {
@@ -493,7 +541,7 @@ const styles = StyleSheet.create({
 
   nameField: {
     flexGrow: 1,
-    flexBasis: 220,
+    flexBasis: 220, flexShrink: 1, minWidth: 0,
     gap: 8,
   },
 
@@ -504,19 +552,19 @@ const styles = StyleSheet.create({
   label: {
     fontSize: 13,
     fontWeight: "700",
-    color: "#36483E",
+    color: (isDark ? colors.dark.textSecondary : "#36483E"),
   },
 
   input: {
     minHeight: 50,
     borderWidth: 1,
-    borderColor: "#D7DDD8",
+    borderColor: (isDark ? colors.dark.border : "#D7DDD8"),
     borderRadius: 12,
     paddingHorizontal: 14,
     paddingVertical: 12,
     fontSize: 16,
-    color: "#15251D",
-    backgroundColor: "#FFFFFF",
+    color: (isDark ? colors.dark.text : "#15251D"),
+    backgroundColor: (isDark ? colors.dark.surface : "#FFFFFF"),
   },
 
   statusRow: {
@@ -525,26 +573,26 @@ const styles = StyleSheet.create({
     gap: 10,
     padding: 12,
     borderRadius: 12,
-    backgroundColor: "#F1F5F2",
+    backgroundColor: (isDark ? colors.dark.surfaceSecondary : "#F1F5F2"),
   },
 
   status: {
     flex: 1,
     fontSize: 13,
     fontWeight: "700",
-    color: "#52645A",
+    color: (isDark ? colors.dark.textSecondary : "#52645A"),
   },
 
   errorBox: {
     borderWidth: 1,
-    borderColor: "#E4B8B8",
-    backgroundColor: "#FFF4F4",
+    borderColor: (isDark ? colors.dark.error : "#E4B8B8"),
+    backgroundColor: (isDark ? colors.dark.surfaceSecondary : "#FFF4F4"),
     padding: 12,
     borderRadius: 12,
   },
 
   errorText: {
-    color: "#9F2727",
+    color: (isDark ? colors.dark.error : "#9F2727"),
     fontWeight: "700",
     lineHeight: 19,
   },
@@ -576,11 +624,13 @@ const styles = StyleSheet.create({
   },
 
   footerText: {
-    color: "#68756E",
+    color: (isDark ? colors.dark.textSecondary : "#68756E"),
   },
 
   link: {
-    color: "#173B2B",
+    color: (isDark ? colors.dark.accentText : "#173B2B"),
     fontWeight: "800",
   },
 });
+
+const themedStyles = { light: makeStyles(false), dark: makeStyles(true) };

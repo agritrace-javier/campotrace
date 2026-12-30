@@ -1,6 +1,7 @@
+import { previousScheme } from "../src/utils/previousBrand";
 import { CameraView, useCameraPermissions } from "expo-camera";
-import { useRouter } from "expo-router";
-import { useRef, useState } from "react";
+import { useRouter, useFocusEffect } from "expo-router";
+import { useRef, useState, useCallback, useEffect } from "react";
 import {
   ActivityIndicator,
   Platform,
@@ -18,7 +19,7 @@ import {
   spacing,
   typography,
 } from "../src/theme/tokens";
-import { useLots } from "./lots-store";
+import { useLots } from "../src/features/lots/lots-store";
 
 function validLotId(value: string): string | null {
   const id = value.trim().toUpperCase();
@@ -32,12 +33,12 @@ function extractLotId(value: string): string | null {
 
   try {
     const url = new URL(raw);
-    if (!["http:", "https:", "exp:", "exps:", "agritrace:"].includes(url.protocol)) {
+    if (!["http:", "https:", "exp:", "exps:", previousScheme, "campotrace:"].includes(url.protocol)) {
       return null;
     }
 
     const path =
-      url.protocol === "agritrace:"
+      [previousScheme, "campotrace:"].includes(url.protocol) && url.hostname
         ? `/${url.hostname}${url.pathname}`
         : url.pathname;
 
@@ -53,11 +54,25 @@ function extractLotId(value: string): string | null {
 
 export default function ScanScreen() {
   const router = useRouter();
-  const { lang, setLang } = useLots();
+  const { lang, themeName } = useLots();
+  const palette = colors[themeName];
+  const styles = themedStyles[themeName];
   const es = lang === "es";
-  const [permission, requestPermission] = useCameraPermissions();
+  const [permission, requestPermission] = useCameraPermissions({get:Platform.OS !== "web"});
+  const [focused,setFocused] = useState(false);
+  useFocusEffect(useCallback(() => {
+    setFocused(true);
+    return () => setFocused(false);
+  }, []));
   const [manual, setManual] = useState("");
-  const [error, setError] = useState<string | null>(null);
+  const [issue, setIssue] = useState<"invalid"|"open"|"access"|"camera"|null>(null);
+  const messages = {
+    invalid: es ? "Usa un ID de lote o un enlace válido de CampoTrace." : "Use a lot ID or a valid CampoTrace lot link.",
+    open: es ? "No se pudo abrir el lote." : "Could not open the lot.",
+    access: es ? "No se pudo solicitar acceso a la cámara." : "Could not request camera access.",
+    camera: es ? "No se pudo abrir la cámara. Introduce el ID del lote." : "Could not open the camera. Enter the lot ID."
+  };
+  const error = issue ? messages[issue] : null;
   const [scanned, setScanned] = useState(false);
   const [requestingPermission, setRequestingPermission] = useState(false);
   const openingRef = useRef(false);
@@ -73,17 +88,13 @@ export default function ScanScreen() {
         if (now - lastInvalidScanRef.current < 1500) return;
         lastInvalidScanRef.current = now;
       }
-      setError(
-        es
-          ? "Usa un ID de lote o un enlace válido de AgriTrace."
-          : "Use a lot ID or a valid AgriTrace lot link."
-      );
+      setIssue("invalid");
       return;
     }
 
     openingRef.current = true;
     setScanned(true);
-    setError(null);
+    setIssue(null);
 
     try {
       router.replace({
@@ -93,24 +104,18 @@ export default function ScanScreen() {
     } catch {
       openingRef.current = false;
       setScanned(false);
-      setError(
-        es ? "No se pudo abrir el lote." : "Could not open the lot."
-      );
+      setIssue("open");
     }
   };
 
   const allowCamera = async () => {
     if (requestingPermission) return;
     setRequestingPermission(true);
-    setError(null);
+    setIssue(null);
     try {
       await requestPermission();
     } catch {
-      setError(
-        es
-          ? "No se pudo solicitar acceso a la cámara."
-          : "Could not request camera access."
-      );
+      setIssue("access");
     } finally {
       setRequestingPermission(false);
     }
@@ -132,22 +137,6 @@ export default function ScanScreen() {
             <Text style={styles.buttonText}>{es ? "Volver" : "Back"}</Text>
           </Pressable>
 
-          <View style={styles.languageRow}>
-            {(["en", "es"] as const).map((value) => (
-              <Pressable
-                key={value}
-                accessibilityRole="button"
-                accessibilityState={{ selected: lang === value }}
-                onPress={() => setLang(value)}
-                style={[
-                  styles.button,
-                  lang === value ? styles.selected : null,
-                ]}
-              >
-                <Text style={styles.buttonText}>{value.toUpperCase()}</Text>
-              </Pressable>
-            ))}
-          </View>
         </View>
 
         <Text style={styles.eyebrow}>
@@ -164,12 +153,13 @@ export default function ScanScreen() {
           <Text accessibilityRole="alert" style={styles.error}>{error}</Text>
         ) : null}
 
-        {Platform.OS !== "web" ? (
+        {focused && !scanned && Platform.OS === "web" && <WebReader es={es} styles={styles} onValue={value=>openLot(value,true)}/>}
+        {focused && Platform.OS !== "web" ? (
           <View style={styles.card}>
             <Text style={styles.heading}>{es ? "Cámara" : "Camera"}</Text>
 
             {!permission ? (
-              <ActivityIndicator color={colors.brand.primary} />
+              <ActivityIndicator color={palette.accentText} />
             ) : !permission.granted ? (
               <>
                 <Text style={styles.body}>
@@ -207,11 +197,7 @@ export default function ScanScreen() {
                     barcodeScannerSettings={{ barcodeTypes: ["qr"] }}
                     onBarcodeScanned={({ data }) => openLot(data, true)}
                     onMountError={() =>
-                      setError(
-                        es
-                          ? "No se pudo abrir la cámara. Puedes introducir el lote manualmente."
-                          : "Could not open the camera. You can enter the lot manually."
-                      )
+                      setIssue("camera")
                     }
                   />
                 </View>
@@ -237,15 +223,15 @@ export default function ScanScreen() {
             value={manual}
             onChangeText={(value) => {
               setManual(value);
-              setError(null);
+              setIssue(null);
             }}
             placeholder="LOT-0001"
-            placeholderTextColor={colors.light.textSecondary}
+            placeholderTextColor={palette.textSecondary}
             autoCapitalize="none"
             autoCorrect={false}
             returnKeyType="go"
             onSubmitEditing={() => openLot(manual, false)}
-            style={styles.input}
+            maxLength={1024} style={styles.input}
             editable={!scanned}
           />
           <Pressable
@@ -272,8 +258,94 @@ export default function ScanScreen() {
   );
 }
 
-const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: colors.light.background },
+type DetectorClass = {
+  new(options: {formats:string[]}): {detect(source: HTMLVideoElement):Promise<{rawValue:string}[]>};
+  getSupportedFormats?: () => Promise<string[]>;
+};
+
+function WebReader({es,styles,onValue}:{es:boolean;styles:typeof themedStyles.light;onValue:(raw:string)=>void}) {
+  const [state,setState] = useState<"idle"|"asking"|"active"|"failed"|"unsupported">("idle");
+  const video = useRef<HTMLVideoElement>(null);
+  const request = useRef(0);
+  const stream = useRef<MediaStream | null>(null);
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const onRead = useRef(onValue);
+  onRead.current = onValue;
+  const stop = useCallback(() => {
+    request.current++;
+    if (timer.current !== undefined) clearTimeout(timer.current);
+    stream.current?.getTracks().forEach(track=>track.stop());
+    stream.current = null;
+    if (video.current) video.current.srcObject = null;
+  }, []);
+  useEffect(() => {
+    const hide = () => {stop();setState("idle");};
+    const onVisibility = () => {if (document.hidden) hide();};
+    document.addEventListener("visibilitychange",onVisibility);
+    window.addEventListener("pagehide", hide);
+    return () => {
+      document.removeEventListener("visibilitychange",onVisibility);
+      window.removeEventListener("pagehide",hide);
+      stop();
+    };
+  }, [stop]);
+  async function start() {
+    stop();
+    const id = request.current;
+    const Detector = (window as unknown as {BarcodeDetector?:DetectorClass}).BarcodeDetector;
+    if (!window.isSecureContext || !Detector || !navigator.mediaDevices?.getUserMedia) {
+      setState("unsupported");return;
+    }
+    setState("asking");
+    const fail = () => {if(id === request.current){stop();setState("failed");}};
+    try {
+      const formats = await Detector.getSupportedFormats?.();
+      if (id !== request.current) return;
+      if (formats && !formats.includes("qr_code")) {setState("unsupported");return;}
+      const detector = new Detector({formats:["qr_code"]});
+      const media = await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:"environment"}}});
+      const el = video.current;
+      if (id !== request.current || !el) {media.getTracks().forEach(t=>t.stop());return;}
+      stream.current = media;
+      media.getVideoTracks().forEach(t=>t.addEventListener("ended",fail,{once:true}));
+      el.srcObject = media;
+      await el.play();
+      if (id !== request.current) return;
+      setState("active");
+      const scan = async () => {
+        if (id !== request.current) return;
+        try {
+          const list = el.readyState >= 2 ? await detector.detect(el) : [];
+          if (id !== request.current) return;
+          if (list[0]?.rawValue) onRead.current(list[0].rawValue);
+          if (id === request.current) timer.current = setTimeout(scan,300);
+        } catch {fail();}
+      };
+      void scan();
+    } catch {fail();}
+  }
+  const running = state==="asking" || state==="active";
+  return <View style={styles.card}>
+    <Text style={styles.heading}>{es ? "Cámara" : "Camera"}</Text>
+    <Text style={styles.body}>{state==="unsupported"
+      ? (es ? "Este navegador no puede escanear aquí. Usa la cámara del teléfono o introduce el ID abajo." : "Scanning is unavailable here. Use your phone camera or enter the ID below.")
+      : state==="failed"
+      ? (es ? "No se pudo usar la cámara. Revisa el permiso o introduce el ID abajo." : "Camera unavailable. Check the permission or enter the ID below.")
+      : state==="active" ? (es ? "Apunta al QR del lote." : "Point at the lot QR code.")
+      : state==="asking" ? (es ? "Esperando acceso a la cámara…" : "Waiting for camera access…")
+      : (es ? "En navegadores compatibles, puedes leer el QR con la cámara de este dispositivo." : "On supported browsers, use this device’s camera to scan the QR code.")}</Text>
+    <video ref={video} muted playsInline aria-label={es?"Cámara del lector QR":"QR camera"}
+      style={{display:running?"block":"none",width:"100%",height:260,objectFit:"contain",background:"#08160f",borderRadius:12}} />
+    {state!=="unsupported" && <Pressable accessibilityRole="button" style={running?styles.button:styles.primaryButton}
+      onPress={() => {if (running) {stop();setState("idle");} else void start();}}>
+      <Text style={running?styles.buttonText:styles.primaryText}>{running ?
+        (es ? "Apagar cámara" : "Stop camera") : (es ? "Usar cámara" : "Use camera")}</Text>
+    </Pressable>}
+  </View>;
+}
+
+const makeStyles = (palette: (typeof colors)["light" | "dark"]) => StyleSheet.create({
+  screen: { flex: 1, backgroundColor: palette.background },
   content: { flexGrow: 1, paddingBottom: spacing.xxl },
   container: {
     width: "100%",
@@ -290,7 +362,6 @@ const styles = StyleSheet.create({
     gap: spacing.md,
     marginBottom: spacing.md,
   },
-  languageRow: { flexDirection: "row", gap: spacing.sm },
   button: {
     minHeight: 48,
     minWidth: 48,
@@ -298,54 +369,50 @@ const styles = StyleSheet.create({
     alignItems: "center",
     paddingHorizontal: spacing.md,
     borderWidth: 1,
-    borderColor: colors.light.border,
+    borderColor: palette.border,
     borderRadius: radius.md,
-    backgroundColor: colors.light.surface,
+    backgroundColor: palette.surface,
   },
   buttonText: {
-    color: colors.brand.primary,
+    color: palette.accentText,
     fontSize: typography.size.sm,
     fontWeight: typography.weight.semibold,
   },
-  selected: {
-    borderColor: colors.brand.primary,
-    backgroundColor: colors.brand.primaryLight,
-  },
   eyebrow: {
-    color: colors.brand.primary,
+    color: palette.accentText,
     fontSize: typography.size.xs,
     fontWeight: typography.weight.bold,
     letterSpacing: 2,
   },
   title: {
-    color: colors.light.text,
+    color: palette.text,
     fontSize: typography.size.xxl,
     fontWeight: typography.weight.extraBold,
   },
   heading: {
-    color: colors.light.text,
+    color: palette.text,
     fontSize: typography.size.lg,
     fontWeight: typography.weight.bold,
   },
   body: {
-    color: colors.light.textSecondary,
+    color: palette.textSecondary,
     fontSize: typography.size.md,
     lineHeight: 25,
   },
   card: {
-    backgroundColor: colors.light.surface,
+    backgroundColor: palette.surface,
     borderWidth: 1,
-    borderColor: colors.light.border,
+    borderColor: palette.border,
     borderRadius: radius.lg,
     padding: spacing.lg,
     gap: spacing.md,
   },
   input: {
     minHeight: 52,
-    color: colors.light.text,
-    backgroundColor: colors.light.background,
+    color: palette.text,
+    backgroundColor: palette.background,
     borderWidth: 1,
-    borderColor: colors.light.border,
+    borderColor: palette.border,
     borderRadius: radius.md,
     paddingHorizontal: spacing.md,
     fontSize: typography.size.md,
@@ -360,17 +427,17 @@ const styles = StyleSheet.create({
     backgroundColor: colors.brand.primary,
   },
   primaryText: {
-    color: colors.light.surface,
+    color: "#FFFFFF",
     fontSize: typography.size.md,
     fontWeight: typography.weight.bold,
   },
   error: {
-    color: colors.light.error,
+    color: palette.error,
     fontSize: typography.size.md,
     lineHeight: 25,
   },
   note: {
-    color: colors.light.textSecondary,
+    color: palette.textSecondary,
     fontSize: typography.size.sm,
     lineHeight: 22,
   },
@@ -384,3 +451,5 @@ const styles = StyleSheet.create({
   camera: { flex: 1 },
   disabled: { opacity: 0.5 },
 });
+
+const themedStyles = { light: makeStyles(colors.light), dark: makeStyles(colors.dark) };

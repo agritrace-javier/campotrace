@@ -1,5 +1,9 @@
+import { Ionicons } from "@expo/vector-icons";
+import { useLots } from "../src/features/lots/lots-store";
+import { colors } from "../src/theme/tokens";
 // app/profile.tsx
-import { useRouter } from "expo-router";
+import { useAuth } from "../src/features/auth";
+import { Redirect, useRouter } from "expo-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
     Alert,
@@ -12,7 +16,7 @@ import {
     TextInput,
     View,
 } from "react-native";
-import { supabase } from "./supabase";
+import { supabase } from "../src/services/supabase/client";
 
 type ProfileRow = {
   id: string;
@@ -24,43 +28,28 @@ type ProfileRow = {
   updated_at: string | null;
 };
 
-function sleep(ms: number) {
-  return new Promise((r) => setTimeout(r, ms));
-}
-
-async function waitForSession(maxMs = 8000, intervalMs = 350) {
-  const started = Date.now();
-
-  try {
-    const { data } = await supabase.auth.getSession();
-    if (data.session) return data.session;
-  } catch {
-    // ignore
-  }
-
-  while (Date.now() - started < maxMs) {
-    await sleep(intervalMs);
-    try {
-      const { data } = await supabase.auth.getSession();
-      if (data.session) return data.session;
-    } catch {
-      // ignore
-    }
-  }
-
-  return null;
-}
-
 export default function ProfileScreen() {
+  const {user,isAuthenticated,isLoading} = useAuth();
+  const {lang,themeName} = useLots();
+  if (isLoading && !user) return <View style={themedStyles[themeName].container}>
+    <Text style={themedStyles[themeName].muted}>{lang === "es" ? "Cargando perfil…" : "Loading profile…"}</Text>
+  </View>;
+  if (!isAuthenticated || !user?.id) return <Redirect href="/login" />;
+  return <AccountProfile key={user.id} userId={user.id} email={user.email} />;
+}
+
+function AccountProfile({userId,email}:{userId:string;email?:string}) {
+  const { lang, themeName } = useLots();
+  const es = lang === "es";
+  const styles = themedStyles[themeName];
   const router = useRouter();
   const mountedRef = useRef(true);
 
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
 
-  const [userId, setUserId] = useState<string | null>(null);
-  const [email, setEmail] = useState<string | null>(null);
-
+  const request = useRef(0);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [profile, setProfile] = useState<ProfileRow | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -100,79 +89,45 @@ export default function ProfileScreen() {
   }, [userId, profile, firstName, lastName, workplace, phone, busy]);
 
   async function loadProfileFlow() {
-    if (!mountedRef.current) return;
-
+    const key = ++request.current;
+    const live = () => mountedRef.current && request.current === key;
     setErrorMsg(null);
     setLoading(true);
-
-    // ✅ Wait for session instead of assuming it is instantly available
-    const session = await waitForSession(8000, 350);
-
-    if (!mountedRef.current) return;
-
-    if (!session) {
-      // Not ready yet (or network), but we do NOT lie; we show retry UI.
-      setUserId(null);
-      setEmail(null);
-      setProfile(null);
-      setLoading(false);
-      setErrorMsg("La sesión está tardando en cargar. Dale Refresh.");
+    setLoadFailed(false);
+    let prof: ProfileRow | null;
+    try {
+      const { data, error } = await supabase
+        .from("profiles")
+        .select("id, first_name, last_name, workplace, phone, created_at, updated_at")
+        .eq("id", userId)
+        .maybeSingle();
+      if (!live()) return;
+      if (error || (data && data.id !== userId)) throw Error("Profile unavailable");
+      prof = (data ?? null) as ProfileRow | null;
+    } catch {
+      if (live()) {setLoadFailed(true); setLoading(false);}
       return;
     }
-
-    const uid = session.user.id;
-    setUserId(uid);
-    setEmail(session.user.email ?? null);
-
-    // Fetch profile row (can be null if not created yet)
-    const { data, error } = await supabase
-      .from("profiles")
-      .select("id, first_name, last_name, workplace, phone, created_at, updated_at")
-      .eq("id", uid)
-      .maybeSingle();
-
-    if (!mountedRef.current) return;
-
-    if (error) {
-      setProfile(null);
-      setLoading(false);
-      setErrorMsg(error.message ?? "Profile load error");
-      return;
-    }
-
-    const prof = (data ?? null) as ProfileRow | null;
     setProfile(prof);
-
     if (prof) {
       setFirstName((prof.first_name ?? "").toString());
       setLastName((prof.last_name ?? "").toString());
       setWorkplace((prof.workplace ?? "").toString());
       setPhone((prof.phone ?? "").toString());
+    } else {
+      setFirstName(""); setLastName(""); setWorkplace(""); setPhone("");
     }
-
     setLoading(false);
   }
 
   useEffect(() => {
     mountedRef.current = true;
-
-    loadProfileFlow();
-
-    // If auth state changes, try again
-    const { data: sub } = supabase.auth.onAuthStateChange(() => {
-      loadProfileFlow();
-    });
-
-    return () => {
-      mountedRef.current = false;
-      sub?.subscription?.unsubscribe();
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+    void loadProfileFlow();
+    return () => {mountedRef.current = false; request.current++;};
+  }, [userId]);
 
   async function onSave() {
-    if (!userId) return;
-
+    if (!canSave || loadFailed || loading || !mountedRef.current) return;
     setErrorMsg(null);
     setBusy(true);
 
@@ -192,71 +147,42 @@ export default function ProfileScreen() {
 
       if (error) throw error;
 
-      notify("Guardado", "Tu perfil fue actualizado.");
+      if (!mountedRef.current) return;
+      notify(es ? "Guardado" : "Saved", es ? "Tu perfil se actualizó." : "Your profile was updated.");
       await loadProfileFlow();
-    } catch (err: any) {
-      const msg = err?.message ?? "Unknown error";
-      setErrorMsg(msg);
-      notify("Error", msg);
+    } catch {
+      if (mountedRef.current) setErrorMsg(es ? "No se pudo guardar el perfil. Inténtalo de nuevo." : "Could not save your profile. Try again.");
     } finally {
-      setBusy(false);
+      if (mountedRef.current) setBusy(false);
     }
   }
 
   async function onLogout() {
+    if (busy) return;
     setBusy(true);
     try {
       const { error } = await supabase.auth.signOut();
       if (error) throw error;
-      router.replace("/");
-    } catch (err: any) {
-      notify("Logout error", err?.message ?? "Unknown error");
+      if (mountedRef.current) router.replace("/");
+    } catch {
+      if (mountedRef.current) setErrorMsg(es ? "No se pudo cerrar la sesión." : "Could not sign out.");
     } finally {
-      setBusy(false);
+      if (mountedRef.current) setBusy(false);
     }
   }
 
-  if (loading) {
-    return (
-      <View style={styles.container}>
-        <Text style={styles.title}>Profile</Text>
-        <Text style={styles.muted}>Loading profile…</Text>
-
-        <Pressable style={styles.secondaryBtn} onPress={loadProfileFlow}>
-          <Text style={styles.secondaryBtnText}>Refresh</Text>
-        </Pressable>
-
-        <Pressable style={styles.secondaryBtn} onPress={() => router.push("/")}>
-          <Text style={styles.secondaryBtnText}>Back to Home</Text>
-        </Pressable>
-      </View>
-    );
-  }
-
-  // If session is still slow, show retry instead of pretending logged out instantly
-  if (!userId) {
-    return (
-      <View style={styles.container}>
-        <Text style={styles.title}>Profile</Text>
-        <Text style={styles.muted}>
-          No pude leer la sesión todavía. (Esto suele pasar por túnel/red lenta)
-        </Text>
-
-        {errorMsg ? (
-          <View style={styles.errorBox}>
-            <Text style={styles.errorText}>{errorMsg}</Text>
-          </View>
-        ) : null}
-
-        <Pressable style={styles.primaryBtn} onPress={loadProfileFlow}>
-          <Text style={styles.primaryBtnText}>Refresh</Text>
-        </Pressable>
-
-        <Pressable style={styles.secondaryBtn} onPress={() => router.push("/")}>
-          <Text style={styles.secondaryBtnText}>Back to Home</Text>
-        </Pressable>
-      </View>
-    );
+  if (loading || loadFailed) {
+    return <View style={styles.container}>
+      <Text style={styles.title}>{es ? "Perfil" : "Profile"}</Text>
+      <Text style={styles.muted}>{loading ? (es ? "Cargando perfil…" : "Loading profile…") :
+        (es ? "No se pudo cargar el perfil." : "Could not load your profile.")}</Text>
+      {loadFailed && <Pressable accessibilityRole="button" style={styles.primaryBtn} onPress={loadProfileFlow}>
+        <Text style={styles.primaryBtnText}>{es ? "Reintentar" : "Retry"}</Text>
+      </Pressable>}
+      <Pressable accessibilityRole="button" style={styles.primaryBtn} onPress={() => router.dismissTo("/dashboard")}>
+        <Text style={styles.primaryBtnText}>{es ? "Volver al panel" : "Back to dashboard"}</Text>
+      </Pressable>
+    </View>;
   }
 
   return (
@@ -265,60 +191,81 @@ export default function ProfileScreen() {
       style={styles.container}
     >
       <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
-        <Text style={styles.title}>Profile</Text>
+        <View style={styles.profileHeading}>
+          <Text style={styles.title}>{es ? "Perfil" : "Profile"}</Text>
+          <Pressable accessibilityRole="button"
+            disabled={busy}
+            onPress={() => router.dismissTo("/dashboard")}
+            style={({ pressed }) => [
+              styles.panelButton,
+              (busy || pressed) && styles.buttonPressed,
+            ]}
+          >
+            <Ionicons name="arrow-back-outline" size={18} color={colors[themeName].accentText} />
+            <Text style={styles.panelText}>{es ? "Volver al panel" : "Back to dashboard"}</Text>
+          </Pressable>
+        </View>
 
         <View style={styles.card}>
-          <Text style={styles.label}>Signed in as</Text>
-          <Text style={styles.value}>{email ?? "(no email)"}</Text>
+          <Text style={styles.label}>{es ? "Sesión iniciada como" : "Signed in as"}</Text>
+          <Text style={styles.value}>{email ?? (es ? "Sin correo" : "No email")}</Text>
         </View>
 
         {errorMsg ? (
-          <View style={styles.errorBox}>
+          <View accessibilityRole="alert" style={styles.errorBox}>
             <Text style={styles.errorText}>{errorMsg}</Text>
           </View>
         ) : null}
 
         <View style={styles.card}>
-          <Text style={styles.sectionTitle}>User info</Text>
+          <Text style={styles.sectionTitle}>{es ? "Información de usuario" : "User info"}</Text>
 
-          <Text style={styles.label}>First name</Text>
+          <Text style={styles.label}>{es ? "Nombre" : "First name"}</Text>
           <TextInput
+            accessibilityLabel={es ? "Nombre" : "First name"}
             value={firstName}
             onChangeText={setFirstName}
-            placeholder="First name"
+            placeholder={es ? "Nombre" : "First name"}
+            placeholderTextColor={colors[themeName].textSecondary}
             style={styles.input}
             editable={!busy}
           />
 
-          <Text style={styles.label}>Last name</Text>
+          <Text style={styles.label}>{es ? "Apellido" : "Last name"}</Text>
           <TextInput
+            accessibilityLabel={es ? "Apellido" : "Last name"}
             value={lastName}
             onChangeText={setLastName}
-            placeholder="Last name"
+            placeholder={es ? "Apellido" : "Last name"}
+            placeholderTextColor={colors[themeName].textSecondary}
             style={styles.input}
             editable={!busy}
           />
 
-          <Text style={styles.label}>Workplace</Text>
+          <Text style={styles.label}>{es ? "Empresa o finca" : "Workplace"}</Text>
           <TextInput
+            accessibilityLabel={es ? "Empresa o finca" : "Company or farm"}
             value={workplace}
             onChangeText={setWorkplace}
-            placeholder="Workplace"
+            placeholder={es ? "Empresa o finca" : "Workplace"}
+            placeholderTextColor={colors[themeName].textSecondary}
             style={styles.input}
             editable={!busy}
           />
 
-          <Text style={styles.label}>Phone</Text>
+          <Text style={styles.label}>{es ? "Teléfono" : "Phone"}</Text>
           <TextInput
+            accessibilityLabel={es ? "Teléfono" : "Phone"}
             value={phone}
             onChangeText={setPhone}
-            placeholder="Phone"
+            placeholder={es ? "Teléfono" : "Phone"}
+            placeholderTextColor={colors[themeName].textSecondary}
             style={styles.input}
             keyboardType="phone-pad"
             editable={!busy}
           />
 
-          <Pressable
+          <Pressable accessibilityRole="button"
             onPress={onSave}
             disabled={!canSave}
             style={({ pressed }) => [
@@ -326,10 +273,10 @@ export default function ProfileScreen() {
               (!canSave || pressed) && styles.buttonPressed,
             ]}
           >
-            <Text style={styles.primaryBtnText}>{busy ? "Saving…" : "Save changes"}</Text>
+            <Text style={styles.primaryBtnText}>{busy ? (es ? "Guardando..." : "Saving...") : (es ? "Guardar cambios" : "Save changes")}</Text>
           </Pressable>
 
-          <Pressable
+          <Pressable accessibilityRole="button"
             onPress={loadProfileFlow}
             disabled={busy}
             style={({ pressed }) => [
@@ -337,21 +284,21 @@ export default function ProfileScreen() {
               (busy || pressed) && styles.buttonPressed,
             ]}
           >
-            <Text style={styles.secondaryBtnText}>Refresh</Text>
+            <Text style={styles.secondaryBtnText}>{es ? "Actualizar" : "Refresh"}</Text>
           </Pressable>
         </View>
 
         <View style={styles.row}>
           <Pressable style={styles.secondaryBtn} onPress={() => router.push("/")}>
-            <Text style={styles.secondaryBtnText}>Back to Home</Text>
+            <Text style={styles.secondaryBtnText}>{es ? "Volver a Inicio" : "Back to Home"}</Text>
           </Pressable>
 
-          <Pressable
+          <Pressable accessibilityRole="button"
             style={({ pressed }) => [styles.dangerBtn, pressed && styles.buttonPressed]}
             onPress={onLogout}
             disabled={busy}
           >
-            <Text style={styles.dangerBtnText}>{busy ? "…" : "Log out"}</Text>
+            <Text style={styles.dangerBtnText}>{busy ? "..." : (es ? "Cerrar sesión" : "Log out")}</Text>
           </Pressable>
         </View>
       </ScrollView>
@@ -359,31 +306,42 @@ export default function ProfileScreen() {
   );
 }
 
-const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: "#0B0F1A", padding: 16 },
-  scroll: { paddingBottom: 24, gap: 12 },
-  title: { fontSize: 22, fontWeight: "700", color: "white", marginTop: 8 },
+const makeStyles = (palette: (typeof colors)["light" | "dark"]) => StyleSheet.create({
+  container: { flex: 1, backgroundColor: palette.background, padding: 16 },
+  scroll: { paddingBottom: 24, gap: 12, width:"100%", maxWidth:720, alignSelf:"center" },
+  profileHeading: {
+    flexDirection: "row", flexWrap: "wrap", alignItems: "center",
+    justifyContent: "space-between", gap: 8,
+  },
+  title: { fontSize: 22, fontWeight: "700", color: palette.text },
+  panelButton: {
+    flexDirection: "row", alignItems: "center", gap: 6,
+    minHeight: 46, maxWidth: "100%", paddingHorizontal: 12, paddingVertical: 8,
+    backgroundColor: palette.surface, borderRadius: 12,
+    borderColor: palette.border, borderWidth: 1,
+  },
+  panelText: { flexShrink: 1, fontSize: 14, fontWeight: "600", color: palette.accentText },
   card: {
     borderRadius: 16,
     padding: 14,
-    backgroundColor: "#121A2A",
+    backgroundColor: palette.surface,
     borderWidth: 1,
-    borderColor: "rgba(255,255,255,0.08)",
+    borderColor: palette.border,
     gap: 10,
   },
-  sectionTitle: { color: "white", fontSize: 16, fontWeight: "800", marginBottom: 2 },
-  label: { color: "rgba(255,255,255,0.7)", fontSize: 12, letterSpacing: 0.2 },
-  value: { color: "white", fontSize: 16, fontWeight: "600" },
-  muted: { color: "rgba(255,255,255,0.7)", fontSize: 14, lineHeight: 20 },
+  sectionTitle: { color: palette.text, fontSize: 16, fontWeight: "800", marginBottom: 2 },
+  label: { color: palette.textSecondary, fontSize: 12, letterSpacing: 0.2 },
+  value: { color: palette.text, fontSize: 16, fontWeight: "600" },
+  muted: { color: palette.textSecondary, fontSize: 14, lineHeight: 20 },
   input: {
     borderWidth: 1,
-    borderColor: "rgba(255,255,255,0.12)",
+    borderColor: palette.border,
     borderRadius: 12,
     paddingHorizontal: 12,
     paddingVertical: 10,
     fontSize: 16,
-    color: "white",
-    backgroundColor: "rgba(255,255,255,0.06)",
+    color: palette.text,
+    backgroundColor: palette.surfaceSecondary,
   },
   errorBox: {
     borderWidth: 1,
@@ -393,26 +351,27 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     marginTop: 10,
   },
-  errorText: { color: "#FF6B6B", fontWeight: "700" },
+  errorText: { color: palette.error, fontWeight: "700" },
   primaryBtn: {
     paddingVertical: 12,
     paddingHorizontal: 14,
     borderRadius: 14,
-    backgroundColor: "#3B82F6",
+    backgroundColor: colors.brand.primary,
     alignItems: "center",
     marginTop: 8,
   },
-  primaryBtnText: { color: "white", fontWeight: "800", fontSize: 14 },
+  primaryBtnText: { color: "#FFFFFF", fontWeight: "800", fontSize: 14 },
   secondaryBtn: {
+    minHeight:44,
     paddingVertical: 12,
     paddingHorizontal: 14,
     borderRadius: 14,
-    backgroundColor: "rgba(255,255,255,0.08)",
+    backgroundColor: palette.surfaceSecondary,
     alignItems: "center",
     marginTop: 10,
     flex: 1,
   },
-  secondaryBtnText: { color: "white", fontWeight: "800", fontSize: 14 },
+  secondaryBtnText: { color: palette.text, fontWeight: "800", fontSize: 14 },
   dangerBtn: {
     paddingVertical: 12,
     paddingHorizontal: 14,
@@ -423,7 +382,9 @@ const styles = StyleSheet.create({
     borderColor: "rgba(255, 0, 0, 0.25)",
     flex: 1,
   },
-  dangerBtnText: { color: "white", fontWeight: "800", fontSize: 14 },
+  dangerBtnText: { color: palette.error, fontWeight: "800", fontSize: 14 },
   buttonPressed: { opacity: 0.6 },
-  row: { flexDirection: "row", gap: 10, alignItems: "center", marginTop: 10 },
+  row: { flexDirection: "row", flexWrap:"wrap", gap: 10, alignItems: "center", marginTop: 10 },
 });
+
+const themedStyles = { light: makeStyles(colors.light), dark: makeStyles(colors.dark) };

@@ -1,4 +1,4 @@
-import type { Lot } from "../../../app/lots";
+import type { Lot } from "./lots";
 import { supabase } from "../../services/supabase/client";
 
 export type OrganizationLot = Lot & {
@@ -10,6 +10,8 @@ export type OrganizationLot = Lot & {
 };
 
 export type CreateLotInput = {
+  allocation_quantity: number;
+  allocation_unit: string;
   id: string;
   organization_id: string;
   harvest_id: string;
@@ -23,6 +25,7 @@ export type CreateLotInput = {
 };
 
 export type UpdateLotInput = {
+  allocation?: { quantity: number; unit: string; previous: number | null };
   product_en?: string;
   product_es?: string;
   origin?: string;
@@ -35,6 +38,8 @@ export type UpdateLotInput = {
 };
 
 type LotRow = {
+  allocation_quantity: number | null;
+  allocation_unit: string | null;
   id: string;
   organization_id: string;
   harvest_id: string;
@@ -58,6 +63,8 @@ function toLot(row: LotRow): OrganizationLot {
 
   return {
     id: row.id,
+    allocation_quantity: row.allocation_quantity ?? null,
+    allocation_unit: row.allocation_unit ?? null,
     organization_id: row.organization_id,
     harvest_id: row.harvest_id,
     owner_id: row.owner_id,
@@ -134,6 +141,8 @@ export async function createOrganizationLot(
       organization_id: requireValue(input.organization_id, "Organization"),
       harvest_id: requireValue(input.harvest_id, "Harvest"),
       owner_id: user.id,
+      allocation_quantity: input.allocation_quantity,
+      allocation_unit: input.allocation_unit,
       product_en: input.product_en.trim(),
       product_es: input.product_es.trim(),
       origin: requireValue(input.origin, "Origin"),
@@ -184,18 +193,25 @@ export async function updateOrganizationLot(
   if (input.is_active !== undefined) payload.is_active = input.is_active;
   if (input.is_public !== undefined) payload.is_public = input.is_public;
 
+  if (input.allocation) {
+    payload.allocation_quantity = input.allocation.quantity;
+    payload.allocation_unit = input.allocation.unit;
+  }
   if (Object.keys(payload).length === 0) {
     throw new Error("No lot changes were provided.");
   }
 
-  const { data, error } = await supabase
+  let request = supabase
     .from("lots")
     .update(payload)
     .eq("organization_id", requireValue(organizationId, "Organization"))
-    .eq("id", requireValue(lotId, "Lot"))
-    .select("*")
-    .single();
-
+    .eq("id", requireValue(lotId, "Lot"));
+  if (input.allocation) {
+    const old = input.allocation.previous;
+    request = old === null ? request.is("allocation_quantity", null) : request.eq("allocation_quantity", old);
+  }
+  const {data,error} = await request.select("*").maybeSingle();
   if (error) throw error;
+  if (!data) throw new Error("CT69_STALE");
   return toLot(data as LotRow);
 }

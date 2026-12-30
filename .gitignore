@@ -64,3 +64,6 @@ app-example
 # ======================
 /ios
 /android
+
+# Local development tool
+/ngrok.exe

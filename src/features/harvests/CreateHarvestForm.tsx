@@ -1,3 +1,4 @@
+import { useLots } from "../lots/lots-store";
 import { useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
@@ -37,6 +38,9 @@ export function CreateHarvestForm({
   plantingId,
   onCreated,
 }: Props) {
+  const { themeName } = useLots();
+  const palette = colors[themeName];
+  const styles = themedStyles[themeName];
   const { organization, hasActiveMembership, can } = useAuth();
 
   const [name, setName] = useState("");
@@ -135,7 +139,7 @@ export function CreateHarvestForm({
         value={name}
         onChangeText={setName}
         placeholder="Example: Coffee harvest 01"
-        placeholderTextColor={colors.light.textSecondary}
+        placeholderTextColor={palette.textSecondary}
         accessibilityLabel="Harvest name, required"
         editable={!isSaving}
         style={styles.input}
@@ -146,7 +150,7 @@ export function CreateHarvestForm({
         value={harvestDate}
         onChangeText={setHarvestDate}
         placeholder="YYYY-MM-DD"
-        placeholderTextColor={colors.light.textSecondary}
+        placeholderTextColor={palette.textSecondary}
         accessibilityLabel="Harvest date, YYYY-MM-DD, required"
         editable={!isSaving}
         autoCapitalize="none"
@@ -160,7 +164,7 @@ export function CreateHarvestForm({
         value={quantity}
         onChangeText={setQuantity}
         placeholder="Example: 250 or 250.5"
-        placeholderTextColor={colors.light.textSecondary}
+        placeholderTextColor={palette.textSecondary}
         accessibilityLabel="Harvest quantity, required"
         editable={!isSaving}
         keyboardType="decimal-pad"
@@ -202,7 +206,7 @@ export function CreateHarvestForm({
         value={notes}
         onChangeText={setNotes}
         placeholder="Harvest observations"
-        placeholderTextColor={colors.light.textSecondary}
+        placeholderTextColor={palette.textSecondary}
         accessibilityLabel="Harvest notes, optional"
         editable={!isSaving}
         multiline
@@ -234,36 +238,36 @@ export function CreateHarvestForm({
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (palette: (typeof colors)["light" | "dark"]) => StyleSheet.create({
   card: {
-    backgroundColor: colors.light.surface,
+    backgroundColor: palette.surface,
     borderWidth: 1,
-    borderColor: colors.light.border,
+    borderColor: palette.border,
     borderRadius: radius.lg,
     padding: spacing.lg,
     gap: spacing.md,
   },
   heading: {
-    color: colors.light.text,
+    color: palette.text,
     fontSize: typography.size.lg,
     fontWeight: typography.weight.bold,
   },
   body: {
-    color: colors.light.textSecondary,
+    color: palette.textSecondary,
     fontSize: typography.size.md,
   },
   label: {
-    color: colors.light.text,
+    color: palette.text,
     fontSize: typography.size.sm,
     fontWeight: typography.weight.semibold,
   },
   input: {
     minHeight: 48,
     borderWidth: 1,
-    borderColor: colors.light.border,
+    borderColor: palette.border,
     borderRadius: radius.md,
     paddingHorizontal: spacing.md,
-    color: colors.light.text,
+    color: palette.text,
   },
   notes: {
     minHeight: 100,
@@ -278,7 +282,7 @@ const styles = StyleSheet.create({
     minHeight: 48,
     paddingHorizontal: spacing.lg,
     borderWidth: 1,
-    borderColor: colors.light.border,
+    borderColor: palette.border,
     borderRadius: radius.md,
     alignItems: "center",
     justifyContent: "center",
@@ -291,7 +295,7 @@ const styles = StyleSheet.create({
     color: "#FFFFFF",
   },
   error: {
-    color: colors.light.error,
+    color: palette.error,
     fontSize: typography.size.sm,
   },
   button: {
@@ -313,3 +317,5 @@ const styles = StyleSheet.create({
     opacity: 0.6,
   },
 });
+
+const themedStyles = { light: makeStyles(colors.light), dark: makeStyles(colors.dark) };

@@ -1,6 +1,6 @@
-# AgriTrace
+# CampoTrace
 
-AgriTrace is a **real-time agricultural traceability MVP** that provides **verifiable transparency and auditability** for agricultural product lots across **Web and Mobile clients**, using **Supabase as the canonical source of truth** and **Starknet as the integrity verification layer**.
+CampoTrace is a **real-time agricultural traceability MVP** that provides **verifiable transparency and auditability** for agricultural product lots across **Web and Mobile clients**, using **Supabase as the canonical source of truth** and **simulated verification for the planned Cardano integration**.
 
 The platform enables producers, operators, buyers, and auditors to create, track, and verify agricultural lots with synchronized data, photo evidence, and blockchain-aligned integrity proofs.
 
@@ -10,7 +10,7 @@ The platform enables producers, operators, buyers, and auditors to create, track
 
 Agricultural supply chains—especially in export-oriented markets—suffer from fragmented data, unverifiable records, and weak trust guarantees.
 
-AgriTrace addresses these challenges by enabling:
+CampoTrace addresses these challenges by enabling:
 
 - Real-time lot creation and updates  
 - Multi-device synchronization (Web + Mobile)  
@@ -38,13 +38,13 @@ These limitations reduce trust, restrict export opportunities, and disproportion
 
 ## Solution
 
-AgriTrace provides a unified, real-time traceability system where:
+CampoTrace provides a unified, real-time traceability system where:
 
 - Product lots are created and managed in a **single source of truth (Supabase Postgres)**  
 - All connected clients remain synchronized via **Supabase Realtime**  
 - Photo evidence is uploaded to **cloud storage** and cryptographically linked to lots  
 - Lot payloads are **normalized and deterministically hashed**  
-- Hashes can be **anchored to Starknet** to ensure tamper-evident verification  
+- The current flow **simulates anchoring to Cardano**
 
 This creates a transparent, auditable trail from production to consumption.
 
@@ -64,8 +64,8 @@ This creates a transparent, auditable trail from production to consumption.
 - **Web + Mobile Clients (Expo)**  
   Operators interact with the same synchronized dataset across platforms.
 
-- **Starknet (MVP / Simulation)**  
-  Deterministic lot hashes are prepared for anchoring on Starknet to provide integrity guarantees.
+- **Cardano (MVP / Simulation)**  
+  Deterministic lot hashes are prepared for anchoring on Cardano to provide integrity guarantees.
 
 ---
 
@@ -76,8 +76,8 @@ This creates a transparent, auditable trail from production to consumption.
 3. Changes propagate instantly via Supabase Realtime  
 4. Photos are uploaded to Supabase Storage and referenced in the lot record  
 5. A deterministic hash of the lot payload is generated  
-6. (MVP) The hash is simulated for Starknet anchoring  
-7. (Next Phase) The hash is committed on-chain via Starknet smart contracts  
+6. (MVP) The MVP simulates anchoring the lot hash on Cardano  
+7. (Next Phase) Anchor the lot hash in a Cardano transaction  
 8. Consumers or auditors verify the lot via QR code  
 
 ---
@@ -92,7 +92,7 @@ This creates a transparent, auditable trail from production to consumption.
 - Photo uploads with cloud persistence  
 - `photos[]` array linked directly to lot records  
 - Deterministic hashing of lot metadata  
-- Starknet transaction simulation (integrity preview)  
+- Cardano transaction simulation (integrity preview)  
 
 This MVP demonstrates **end-to-end data flow**, **real-time synchronization**, and **verification readiness**.
 
@@ -116,7 +116,7 @@ Demo and verification assets are included in the repository:
 - **Web Demo (YouTube)**  
   https://youtu.be/HrV_Pe0rn4g
 
-> These videos demonstrate the AgriTrace Web and Mobile clients interacting  
+> These videos demonstrate the CampoTrace Web and Mobile clients interacting
 > with the same Supabase-backed dataset.  
 > All data shown is persisted in Supabase and synchronized in real time.
 
@@ -128,9 +128,9 @@ Demo and verification assets are included in the repository:
 - Real-time sync verified across Web and Mobile  
 - Photo evidence pipeline operational  
 - Deterministic hashing implemented  
-- Starknet grant **pre-screening passed**  
+- A previous ecosystem grant **passed pre-screening**  
 
-AgriTrace is currently **grant-ready** and prepared for on-chain expansion.
+CampoTrace is currently **grant-ready** and prepared for on-chain expansion.
 
 ---
 
@@ -142,7 +142,7 @@ AgriTrace is currently **grant-ready** and prepared for on-chain expansion.
 - Photo evidence and deterministic hashing  
 
 ### Phase 2 (Post-Grant)
-- Starknet Cairo smart contracts for lot hash anchoring  
+- Cardano transactions for lot hash anchoring  
 - On-chain integrity commitments  
 - Public verification endpoint via QR scanning  
 
@@ -153,10 +153,20 @@ AgriTrace is currently **grant-ready** and prepared for on-chain expansion.
 - React Native (Expo)  
 - TypeScript  
 - Supabase (Postgres, Realtime, Storage)  
-- Starknet (simulation → on-chain verification)  
+- Cardano (simulation → on-chain verification)  
 
 ---
 
 ## License
 
 MIT
+
+## Public QR links and web deployment
+
+Set EXPO_PUBLIC_BASE_URL=https://campotrace.com in the production web export and native build environments to publish links on the custom domain.
+
+Leave this setting unset for local web and Expo Hosting previews so QR and share links use the current web origin. For an Android test build that needs shareable HTTPS QR codes, set it to a live preview origin. The existing Expo extra.publicBaseUrl setting and native deep-link fallback are still supported.
+
+Keep the existing Expo Hosting preview subdomain and both lot paths available for previously issued links. The public QR path is /public/lot/:id. Access to /lot/:id is subject to the existing authentication and organization checks.
+
+The current MVP computes SHA-256 hashes and simulates Cardano verification.

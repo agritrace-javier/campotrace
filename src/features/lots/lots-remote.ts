@@ -1,21 +1,17 @@
-// app/lots-remote.ts
-import * as FileSystem from "expo-file-system";
+import { isStoredPhoto, selectedPhoto, newPhotoRef, photoPath, PHOTO_BUCKET } from "./photoAccess";
+import { File } from "expo-file-system";
 import { Platform } from "react-native";
 import type { Lot } from "./lots";
-import { supabase } from "./supabase";
+import { supabase } from "../../services/supabase/client";
 
 const TABLE = "lots";
-const BUCKET = "lot-photos";
+
 
 type SchemaMode = "camel" | "snake";
 let schemaModeCache: SchemaMode | null = null;
 
 function s(v: any) {
   return String(v ?? "").trim();
-}
-
-function isHttpUrl(u: string) {
-  return /^https?:\/\//i.test(u);
 }
 
 function extFromUri(uri: string) {
@@ -193,99 +189,45 @@ export async function deleteLotRemote(id: string): Promise<void> {
 /** ===========================
  * ✅ Storage upload
  * =========================== */
-async function uploadOnePhoto(
-  lotId: string,
-  uri: string,
-  index: number,
-  organizationId: string | undefined
-) {
-  if (isHttpUrl(uri)) return uri;
-
-  const safeLotId = s(lotId).toUpperCase();
-  const safeOrganizationId = s(organizationId).toLowerCase();
-
-  if (
-    !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(safeOrganizationId)
-  ) {
-    throw new Error("A valid organization is required to upload photos.");
-  }
-  if (!/^[A-Z0-9][A-Z0-9_-]{0,127}$/.test(safeLotId)) {
-    throw new Error("Invalid lot ID for photo upload.");
-  }
-  const ext = extFromUri(uri);
-  const ct = contentTypeFromExt(ext);
-  const path = `${safeOrganizationId}/${safeLotId}/${Date.now()}_${index}_${Math.random().toString(36).slice(2, 10)}.${ext}`;
-
+async function uploadOnePhoto(lot: Lot, uri: string): Promise<string> {
   let bytes: Uint8Array;
-  let mime = ct;
-
+  let mime = contentTypeFromExt(extFromUri(uri));
   if (uri.startsWith("data:")) {
     const parts = dataUrlToParts(uri);
-    if (!parts) throw new Error("Invalid data URL photo");
-    mime = parts.mime || ct;
+    if (!parts) throw new Error("Invalid image data");
+    mime = parts.mime;
     bytes = base64ToUint8Array(parts.b64);
   } else if (Platform.OS === "web") {
+    if (!uri.startsWith("blob:")) throw new Error("Invalid local image");
     const res = await fetch(uri);
-    const ab = await res.arrayBuffer();
-    bytes = new Uint8Array(ab);
-    mime = res.headers.get("content-type") || ct;
+    if (!res.ok) throw new Error("Cannot read image");
+    bytes = new Uint8Array(await res.arrayBuffer());
+    mime = res.headers.get("content-type") || mime;
   } else {
-    // Mobile (file://, content://, etc.) — may fail for some URI types
-    const b64 = await FileSystem.readAsStringAsync(uri, { encoding: "base64" as any });
-    bytes = base64ToUint8Array(b64);
+    if (!/^(file|content):\/\//.test(uri)) throw new Error("Invalid local image");
+    bytes = new Uint8Array(await new File(uri).arrayBuffer());
   }
-
-  const { error: upErr } = await supabase.storage.from(BUCKET).upload(path, bytes, {
-    contentType: mime,
-    upsert: false,
+  if (!bytes.length) throw new Error("Empty image");
+  const ref = newPhotoRef(mime);
+  const path = photoPath(lot.organization_id, lot.id, ref);
+  if (!path) throw new Error("Invalid lot or organization");
+  const { error } = await supabase.storage.from(PHOTO_BUCKET).upload(path, bytes, {
+    contentType: mime, upsert: false, cacheControl: "0",
   });
-
-  if (upErr) throw upErr;
-
-  const { data } = supabase.storage.from(BUCKET).getPublicUrl(path);
-  const publicUrl = data?.publicUrl ?? "";
-  if (!publicUrl) throw new Error("Could not get public URL for uploaded photo");
-
-  return publicUrl;
+  if (error) throw new Error("No se pudo subir la foto / Photo upload failed");
+  return ref;
 }
 
-/**
- * ✅ IMPORTANT CHANGE:
- * - Do NOT fail the whole upload if one photo fails.
- * - Keep existing http(s) URLs.
- * - Try upload for local URIs; if a URI fails, we skip it and continue.
- */
 export async function uploadLotPhotosIfNeeded(lot: Lot): Promise<Lot> {
-  const photos = Array.isArray(lot.photos) ? lot.photos : [];
-  if (photos.length === 0) return lot;
-
-  const out: string[] = [];
-
-  for (let idx = 0; idx < Math.min(12, photos.length); idx++) {
-    const uri = s(photos[idx]);
-    if (!uri) continue;
-
-    if (isHttpUrl(uri)) {
-      out.push(uri);
-      continue;
-    }
-
-    try {
-      const uploadedUrl = await uploadOnePhoto(lot.id, uri, idx, lot.organization_id);
-      if (uploadedUrl) out.push(uploadedUrl);
-    } catch (e: any) {
-      throw new Error(`Photo ${idx + 1}: ${String(e?.message ?? e)}`);
-      // Skip this photo so we can still save the lot with any successful uploads
-      continue;
-    }
+  const input = lot.photos ?? [];
+  if (input.length > 12 || input.some(v => !isStoredPhoto(v) && !selectedPhoto(v))) {
+    throw new Error("Revisa las referencias antiguas de fotos / Review legacy photo references");
   }
-
-  const uniq = Array.from(new Set(out.map((x) => s(x)).filter(Boolean)));
-
-  // If nothing was uploaded/kept, return original lot unchanged
-  if (uniq.length === 0) return lot;
-
-  return { ...lot, photos: uniq };
+  const photos: string[] = [];
+  for (const value of input) {
+    photos.push(isStoredPhoto(value) ? value : await uploadOnePhoto(lot, value));
+  }
+  return { ...lot, photos };
 }
 
 /** ===========================

@@ -1,13 +1,13 @@
-# AgriTrace – Demo Script (3–5 Minutes)
+# CampoTrace – Demo Script (3–5 Minutes)
 
 This document provides a step-by-step script to record a short demo video
-showcasing the current AgriTrace MVP capabilities.
+showcasing the current CampoTrace MVP capabilities.
 
 The goal is to demonstrate:
 - Real-time synchronization
 - Supabase as the source of truth
 - Photo evidence persistence
-- Readiness for on-chain integrity via Starknet
+- Readiness for on-chain integrity via Cardano
 
 ---
 
@@ -28,9 +28,9 @@ Ensure screen recording is ready.
 
 **Say:**
 
-> “AgriTrace is a real-time agricultural traceability MVP.
+> “CampoTrace is a real-time agricultural traceability MVP.
 > Supabase acts as the canonical source of truth,
-> while Starknet provides an integrity and verification layer.”
+> while Cardano is the planned network for on-chain verification.”
 
 > “I’ll demonstrate real-time synchronization, photo evidence,
 > and blockchain-aligned verification readiness.”
@@ -119,7 +119,7 @@ Ensure screen recording is ready.
 
 ---
 
-## 6. Integrity & Starknet Simulation (20–30 seconds)
+## 6. Integrity & Cardano Simulation (20–30 seconds)
 
 **Show:**
 - Lot detail screen with hash / simulation output
@@ -127,9 +127,9 @@ Ensure screen recording is ready.
 **Say:**
 
 > “Each lot payload is normalized and deterministically hashed.
-> In this MVP, we simulate Starknet anchoring.
+> In this MVP, we simulate Cardano anchoring.
 > In the next phase, these hashes will be committed on-chain
-> via Cairo smart contracts.”
+> in a Cardano transaction.”
 
 ---
 
@@ -137,7 +137,7 @@ Ensure screen recording is ready.
 
 **Say:**
 
-> “This concludes the AgriTrace MVP demo.
+> “This concludes the CampoTrace MVP demo.
 > The system is real-time, auditable,
 > and ready for on-chain verification.”
 

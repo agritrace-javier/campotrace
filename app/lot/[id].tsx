@@ -1,8 +1,12 @@
+import { LotHistory } from "../../src/features/lots/LotHistory";
+import { Ionicons } from "@expo/vector-icons";
+import { LotPhoto } from "../../src/features/lots/LotPhoto";
 // app/lot/[id].tsx
 import * as Clipboard from "expo-clipboard";
 import Constants from "expo-constants";
 import * as ImagePicker from "expo-image-picker";
 import * as Linking from "expo-linking";
+import { lotReport, openReport } from "../../src/features/lots/lotReport";
 import * as Print from "expo-print";
 import { Redirect, useLocalSearchParams, useRouter } from "expo-router";
 import * as Sharing from "expo-sharing";
@@ -11,7 +15,7 @@ import {
     ActivityIndicator,
     Alert,
     Image,
-    KeyboardAvoidingView,
+    KeyboardAvoidingView, useWindowDimensions,
     Platform,
     Pressable,
     ScrollView,
@@ -22,14 +26,30 @@ import {
     View,
 } from "react-native";
 import { useAuth } from "../../src/features/auth";
-import { computeLotHash } from "../hash";
-import type { Lang } from "../i18n";
-import { t as I18N } from "../i18n";
-import { getProductLabel, type Lot } from "../lots";
-import { useLots } from "../lots-store";
-import { verifyOnStarknetSim, type StarknetSimResult } from "../starknet-sim";
-import { storageGet, storageSet } from "../storage";
+import { lotMass } from "../../src/features/lots/allocation";
+import { computeLotHash } from "../../src/utils/hash";
+import type { Lang } from "../../src/constants/i18n";
+import { t as I18N } from "../../src/constants/i18n";
+import { getProductLabel, type Lot } from "../../src/features/lots/lots";
+import { useLots } from "../../src/features/lots/lots-store";
+import { verifyOnCardanoSim, type CardanoSimResult } from "../../src/features/lots/cardano-sim";
+import { storageGet, storageSet } from "../../src/utils/storage";
 import { colors, spacing, radius, typography, layout } from "../../src/theme/tokens";
+
+function shortDate(value: string, es: boolean) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return value || "—";
+  const date = new Date(value + "T00:00:00Z");
+  if (isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== value) return value;
+  try {
+    return date.toLocaleDateString(es ? "es-SV" : "en-US", {
+      day: "numeric", month: "short", year: "numeric", timeZone: "UTC",
+    });
+  } catch { return value; }
+}
+
+function validDigest(value: string | undefined) {
+  return !!value && /^[a-f0-9]{64}$/i.test(value);
+}
 
 type TT = (typeof I18N)[Lang];
 
@@ -62,7 +82,7 @@ function getProductPhotos(lot: Lot) {
  * --------------------------*/
 type ReviewItem = { id: string; text: string; ts: number };
 type ReviewStore = Record<string, { rating: number; reviews: ReviewItem[] }>;
-const STORAGE_KEY_REVIEWS = "agritrace_reviews_v1";
+const STORAGE_KEY_REVIEWS = "campotrace_reviews_v1";
 
 function safeParseReviewStore(raw: string | null): ReviewStore {
   if (!raw) return {};
@@ -92,7 +112,7 @@ try {
 }
 
 /** ---------------------------
- * ✅ Public Base URL helper (NGROK friendly)
+ * ✅ Public base URL
  * --------------------------*/
 function normalizeBaseUrl(u: string) {
   return u.replace(/\/+$/, "");
@@ -101,10 +121,14 @@ function normalizeBaseUrl(u: string) {
 function getPublicBaseUrl(): string {
   const extra1 = (Constants.expoConfig as any)?.extra?.publicBaseUrl;
   const extra2 = (Constants.manifest as any)?.extra?.publicBaseUrl;
-  const raw = extra1 ?? extra2;
+  const origin = process.env.EXPO_PUBLIC_BASE_URL?.trim();
+  if (origin && /^https?:\/\/[^/\s?#]+\/*$/i.test(origin)) {
+    return normalizeBaseUrl(origin);
+  }
 
-  if (typeof raw === "string" && /^https?:\/\//i.test(raw)) {
-    return normalizeBaseUrl(raw);
+  const previousBaseUrl = extra1 ?? extra2;
+  if (typeof previousBaseUrl === "string" && /^https?:\/\//i.test(previousBaseUrl)) {
+    return normalizeBaseUrl(previousBaseUrl);
   }
 
   if (Platform.OS === "web") {
@@ -124,15 +148,6 @@ function getPublicBaseUrl(): string {
 /** ---------------------------
  * ✅ Certificate helpers
  * --------------------------*/
-function escapeHtml(s: string) {
-  return String(s)
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#039;");
-}
-
 function formatDate(ts?: number) {
   if (!ts) return "";
   try {
@@ -191,29 +206,37 @@ export default function LotDetailsScreen() {
     lotsError,
     refreshLots,
     lang,
-    setLang,
+    themeName,
 
     // ✅ proofs (persisted)
+    proofsReady,
     getProofByLotId,
     setProofForLot,
     clearProofForLot,
   } = useLots();
 
+  const { width, fontScale } = useWindowDimensions();
+  const compact = width / Math.max(1, fontScale) < 870;
+  const es = lang === "es";
+  const [proofScope, setProofScope] = useState("");
+  const [feedbackScope, setFeedbackScope] = useState("");
   const tt: TT = I18N[lang];
 
-  const c = detailColors;
+  const c = useMemo(() => getDetailColors(colors[themeName]), [themeName]);
   const styles = useMemo(() => makeStyles(c), [c]);
 
   const foundLot = lotId ? getLotById(lotId) : undefined;
   const lot =
-    hasActiveMembership && foundLot?.organization_id === organization?.id
+    isAuthenticated && !isLoading && user?.id && hasActiveMembership &&
+    organization?.id && foundLot?.organization_id === organization.id &&
+    foundLot.id.trim().toUpperCase() === lotId
       ? foundLot
       : undefined;
   const demoPhotos = useMemo(() => (lot ? getProductPhotos(lot) : []), [lot]);
 
   // ✅ SINGLE SOURCE OF TRUTH
-  const isOperator = hasActiveMembership && can("lots.update");
-  const canVerify = hasActiveMembership && can("verification.perform");
+  const isOperator = !!lot && can("lots.update");
+  const canVerify = !!lot && can("verification.perform");
 
   // ✅ Uploaded photos from lot (photos?: string[])
   const uploadedPhotos = useMemo(() => {
@@ -235,8 +258,8 @@ export default function LotDetailsScreen() {
       managePhotosTitle: lang === "es" ? "Fotos del producto" : "Product photos",
       managePhotosSub:
         lang === "es"
-          ? "Fotos reales subidas por el operador. Puedes añadir o quitar fotos."
-          : "Real photos uploaded by the operator. You can add or remove photos.",
+          ? "Fotos para tu organización. Las fotos privadas no aparecen en el QR."
+          : "Photos for your organization. Private photos do not appear on the QR page.",
       uploadPhotos: lang === "es" ? "Subir fotos" : "Upload photos",
       uploading: lang === "es" ? "Procesando…" : "Processing…",
       removePhoto: lang === "es" ? "Quitar" : "Remove",
@@ -269,18 +292,18 @@ export default function LotDetailsScreen() {
 
       statusTitle: lang === "es" ? "Estado de verificación" : "Verification status",
       statusNotVerified: lang === "es" ? "NO VERIFICADO" : "NOT VERIFIED",
-      statusVerified: lang === "es" ? "VERIFICADO" : "VERIFIED",
-      statusTampered: lang === "es" ? "MANIPULADO" : "TAMPERED",
+      statusVerified: lang === "es" ? "COINCIDE (SIM)" : "MATCH (SIM)",
+      statusTampered: lang === "es" ? "MODIFICADO" : "CHANGED",
 
-      timelineTitle: lang === "es" ? "Timeline de verificación" : "Verification timeline",
+      timelineTitle: lang === "es" ? "Historial local" : "Local history",
       stepCreated: lang === "es" ? "Creado" : "Created",
-      stepHashed: lang === "es" ? "Hashed" : "Hashed",
-      stepVerified: lang === "es" ? "Verificado" : "Verified",
+      stepHashed: lang === "es" ? "Hash calculado" : "Hashed",
+      stepVerified: lang === "es" ? "Comparación local" : "Local comparison",
 
       tamperedHint:
         lang === "es"
-          ? "El lote cambió después de verificarse. Esto indica manipulación o actualización no verificada."
-          : "This lot changed after it was verified. This indicates tampering or an unverified update.",
+          ? "Los datos difieren de la referencia local. Revisa las modificaciones."
+          : "The data differs from the local reference. Review the changes.",
     };
   }, [lang]);
 
@@ -290,7 +313,7 @@ export default function LotDetailsScreen() {
     return getProofByLotId(lot.id);
   }, [lot?.id, getProofByLotId]);
 
-  // ✅ QR value: REAL HTTPS link (NGROK)
+  // ✅ QR link for published lots
   const qrValue = useMemo(() => {
     if (!lot || !lot.is_public || !lot.is_active) return "";
     const id = encodeURIComponent(lot.id);
@@ -326,56 +349,38 @@ export default function LotDetailsScreen() {
     };
   }, [lang]);
 
-  const certText = useMemo(() => {
-    if (lang === "es") {
-      return {
-        btnMobile: "Compartir certificado",
-        btnWeb: "Descargar certificado",
-        title: "Certificado de Trazabilidad",
-        subtitle: "AgriTrace • Lote verificado (demo)",
-        verified: "VERIFICADO",
-        notVerified: "NO VERIFICADO",
-        note:
-          "Nota: En este MVP, la verificación es una simulación. En producción, el TX reflejará una transacción real en Starknet.",
-        printing: "Abriendo impresión…",
-        failed: "No se pudo generar el certificado.",
-        missing: "Faltan datos del lote para generar el certificado.",
-      };
-    }
-    return {
-      btnMobile: "Share certificate",
-      btnWeb: "Download certificate",
-      title: "Traceability Certificate",
-      subtitle: "AgriTrace • Verified lot (demo)",
-      verified: "VERIFIED",
-      notVerified: "NOT VERIFIED",
-      note:
-        "Note: In this MVP, verification is simulated. In production, the TX will reflect a real on-chain Starknet transaction.",
-      printing: "Opening print…",
-      failed: "Could not generate certificate.",
-      missing: "Missing lot data to generate certificate.",
-    };
-  }, [lang]);
+  const reviewScope = lot ? JSON.stringify([user?.id, organization?.id, lotId]) : "";
+  type Feedback = { scope: string; rating: number; reviews: ReviewItem[]; draft: string; dirty: boolean };
+  const [feedback, setFeedback] = useState<Feedback | null>(null);
+  const currentFeedback = feedback?.scope === reviewScope ? feedback : null;
+  const rating = currentFeedback?.rating ?? 0;
+  const reviews = currentFeedback?.reviews ?? [];
+  const reviewText = currentFeedback?.draft ?? "";
+  const setReviewText = (draft: string) => setFeedback(prev =>
+    prev?.scope === reviewScope ? { ...prev, draft } : prev
+  );
+  const setRating = (value: number) => setFeedback(prev =>
+    prev?.scope === reviewScope ? { ...prev, rating: value, dirty: true } : prev
+  );
+  const setReviews = (change: (items: ReviewItem[]) => ReviewItem[]) =>
+    setFeedback(prev => prev?.scope === reviewScope
+      ? { ...prev, reviews: change(prev.reviews), dirty: true } : prev);
 
-  // ✅ PIN overlay
-
-
-  // ⭐ rating + reviews state
-  const [rating, setRating] = useState<number>(0);
-  const [reviews, setReviews] = useState<ReviewItem[]>([]);
-  const [reviewText, setReviewText] = useState("");
-
-  // ✅ Hash + Starknet SIM state
-  const [hashHex, setHashHex] = useState<string>("—");
-  const [hashPayload, setHashPayload] = useState<string>("—");
+  const [computed, setComputed] = useState<{ source: Lot; payload: string; hashHex: string } | null>(null);
+  const [hashFailed, setHashFailed] = useState(false);
+  const ready = lot && computed?.source === lot ? computed : null;
+  const hashHex = ready?.hashHex ?? "—";
+  const hashPayload = ready?.payload ?? "—";
   const [verifying, setVerifying] = useState(false);
-  const [simResult, setSimResult] = useState<StarknetSimResult | null>(null);
+  const [simResult, setSimResult] = useState<CardanoSimResult | null>(null);
 
   // ✅ Photo upload busy (web conversion)
   const [busyPhotos, setBusyPhotos] = useState(false);
   const [photoError, setPhotoError] = useState<string | null>(null);
   const photoBusyRef = useRef(false);
   const photoScope = `${user?.id ?? ""}:${organization?.id ?? ""}:${lotId}`;
+  const showProof = proofScope === photoScope;
+  const showFeedback = feedbackScope === photoScope;
   const photoContextRef = useRef<{
     scope: string;
     canEdit: boolean;
@@ -403,74 +408,43 @@ export default function LotDetailsScreen() {
     setPhotoError(null);
   }, [photoScope]);
 
-  // ✅ LOAD reviews/rating
   useEffect(() => {
     let mounted = true;
-    if (!lotId) return;
-
-    (async () => {
-      const raw = await storageGet(STORAGE_KEY_REVIEWS);
-      const store = safeParseReviewStore(raw);
+    setFeedback(null);
+    if (!reviewScope) return;
+    void (async () => {
+      const store = safeParseReviewStore(await storageGet(STORAGE_KEY_REVIEWS));
       const entry = store[lotId];
-
-      if (!mounted) return;
-      setRating(entry?.rating ?? 0);
-      setReviews(entry?.reviews ?? []);
+      if (mounted) setFeedback({
+        scope: reviewScope, rating: entry?.rating ?? 0, reviews: entry?.reviews ?? [],
+        draft: "", dirty: false,
+      });
     })();
+    return () => { mounted = false; };
+  }, [reviewScope, lotId]);
 
-    return () => {
-      mounted = false;
-    };
-  }, [lotId]);
-
-  // ✅ SAVE reviews/rating
+  // Preserve the existing data format. Merely opening a URL must never save a review.
   useEffect(() => {
-    if (!lotId) return;
-
-    (async () => {
-      const raw = await storageGet(STORAGE_KEY_REVIEWS);
-      const store = safeParseReviewStore(raw);
+    if (!reviewScope || !currentFeedback?.dirty) return;
+    void (async () => {
+      const store = safeParseReviewStore(await storageGet(STORAGE_KEY_REVIEWS));
       store[lotId] = { rating, reviews };
       await storageSet(STORAGE_KEY_REVIEWS, JSON.stringify(store));
     })();
-  }, [lotId, rating, reviews]);
+  }, [reviewScope, lotId, currentFeedback?.dirty, rating, reviews]);
 
   // ✅ COMPUTE HASH when lot changes
-  const photosSignature = useMemo(() => {
-    const arr = cleanUriList((lot as any)?.photos);
-    return arr.join("|");
-  }, [lot?.id, (lot as any)?.photos]);
-
   useEffect(() => {
-    let mounted = true;
-    if (!lot) return;
-
-    (async () => {
-      try {
-        const res = await computeLotHash(lot);
-        if (!mounted) return;
-        setHashHex(res.hashHex);
-        setHashPayload(res.payload);
-      } catch {
-        if (!mounted) return;
-        setHashHex("—");
-        setHashPayload("—");
-      }
-    })();
-
-    return () => {
-      mounted = false;
-    };
-  }, [
-    lot?.id,
-    photosSignature,
-    (lot as any)?.notes,
-    (lot as any)?.batch,
-    (lot as any)?.origin,
-    (lot as any)?.harvestDate,
-    (lot as any)?.product_en,
-    (lot as any)?.product_es,
-  ]);
+    let active = true;
+    setComputed(null);
+    setHashFailed(false);
+    if (lot) {
+      void computeLotHash(lot).then(result => {
+        if (active) setComputed({ ...result, source: lot });
+      }).catch(() => { if (active) setHashFailed(true); });
+    }
+    return () => { active = false; };
+  }, [lot]);
 
   // ✅ Sync UI with stored proof (persisted)
   useEffect(() => {
@@ -479,12 +453,12 @@ export default function LotDetailsScreen() {
     if (existingProof) {
       setSimResult({
         ok: true,
-        network: "starknet-sepolia",
+        network: "cardano-sim",
         txHash: existingProof.txHash,
         blockNumber: existingProof.blockNumber,
         timestamp: existingProof.ts ?? Date.now(),
         note:
-          "Loaded from persisted proof (demo SIM). In production this will reflect an on-chain Starknet transaction.",
+          "Loaded from persisted proof (demo SIM). In production this will reflect an on-chain Cardano transaction.",
       });
     } else {
       setSimResult(null);
@@ -729,8 +703,8 @@ export default function LotDetailsScreen() {
       : lang === "es" ? "Retirar publicación" : "Unpublish";
     const message = publish
       ? lang === "es"
-        ? "Cualquier persona con el enlace podrá ver producto, origen, fecha de cosecha, batch y fotos."
-        : "Anyone with the link will be able to view product, origin, harvest date, batch and photos."
+        ? "El enlace mostrará el producto, el origen, la fecha de cosecha, el código de lote y el ID. Las fotos y notas quedan fuera del QR."
+        : "The link will show the product, origin, harvest date, batch and ID. Photos and notes stay out of the QR."
       : lang === "es"
         ? "El enlace dejará de mostrar el lote al volver a consultarlo."
         : "The link will stop showing this lot when requested again.";
@@ -754,7 +728,14 @@ export default function LotDetailsScreen() {
 
   const onCopyQrLink = async () => {
     if (!qrValue) return;
-    await Clipboard.setStringAsync(qrValue);
+    try {
+      const copied = await Clipboard.setStringAsync(qrValue);
+      if (copied === false) throw new Error();
+      setPublicationError(null);
+    } catch {
+      setPublicationError(es ? "No se pudo copiar. Selecciona el enlace para copiarlo manualmente." : "Could not copy. Select the link to copy it manually.");
+      return;
+    }
 
     if (Platform.OS === "web") {
       // @ts-ignore
@@ -791,31 +772,19 @@ export default function LotDetailsScreen() {
   };
 
   const onShare = async () => {
-    if (!lot) return;
-
-    const proofLine = existingProof?.txHash
-      ? `TX: ${existingProof.txHash}\nBlock: ${existingProof.blockNumber}\n`
-      : "";
-
-    const photosLine = uploadedPhotos.length > 0 ? `Photos: ${uploadedPhotos.length}\n` : "";
-
-    const message =
-      `AgriTrace Lot\n` +
-      `ID: ${lot.id}\n` +
-      `Product: ${getProductLabel(lot, lang)}\n` +
-      `Origin: ${lot.origin}\n` +
-      `Harvest: ${lot.harvestDate}\n` +
-      `Batch: ${lot.batch}\n` +
-      `Rating: ${rating || 0}/5\n` +
-      `Hash: ${hashHex}\n` +
-      photosLine +
-      proofLine +
-      `QR: ${qrValue}`;
-
+    if (!lot?.is_active || !lot.is_public || !qrValue || publishing) return;
     try {
-      await Share.share({ message });
-    } catch {
-      Alert.alert(tt.shareNotAvailable, tt.copyInstead);
+      if (Platform.OS === "web") {
+        const nav = (globalThis as any).navigator;
+        if (typeof nav?.share === "function") await nav.share({ url: qrValue });
+        else await onCopyQrLink();
+      } else {
+        await Share.share({ message: qrValue });
+      }
+    } catch (error) {
+      if ((error as { name?: string })?.name !== "AbortError") {
+        setPublicationError(es ? "No se pudo compartir. Prueba Copiar enlace." : "Could not share. Try Copy link.");
+      }
     }
   };
 
@@ -858,55 +827,58 @@ export default function LotDetailsScreen() {
       return {
         title: "Verificación",
         desc:
-          "MVP: este hash se genera localmente. Próxima fase: anclarlo en Starknet (on-chain). (Ahora: simulación).",
+          "Referencia local simulada. El hash cubre datos y notas del lote. Excluye cantidad, fotos y reseñas.",
         hashTitle: "Hash (SHA-256)",
         copyHash: "Copiar hash",
-        verify: verifying ? "Verificando..." : "Verificar en Starknet (Simulado)",
-        payloadTitle: "Payload (demo)",
+        verify: verifying ? "Verificando..." : "Guardar referencia (SIM)",
+        payloadTitle: "Datos de la comparación",
         copied: "Copiado",
         simOk: "Simulación OK",
         tx: "TX",
         net: "Red",
         block: "Bloque",
-        verified: "Verificado ✓",
-        clearProof: "Borrar verificación",
-        verifiedOn: "Verificado el",
+        verified: "Coincide (SIM)",
+        clearProof: "Quitar referencia local",
+        verifiedOn: "Simulación del",
         copyTx: "Copiar TX",
       };
     }
     return {
       title: "Verification",
       desc:
-        "MVP: this hash is generated locally. Next phase will anchor it on Starknet. (Now: simulation).",
+        "Simulated local reference. The hash covers lot details and notes. Amount, photos and reviews are excluded.",
       hashTitle: "Hash (SHA-256)",
       copyHash: "Copy hash",
-      verify: verifying ? "Verifying..." : "Verify on Starknet (Simulated)",
-      payloadTitle: "Payload (demo)",
+      verify: verifying ? "Verifying..." : "Save reference (SIM)",
+      payloadTitle: "Comparison data",
       copied: "Copied",
       simOk: "Simulation OK",
       tx: "TX",
       net: "Network",
       block: "Block",
-      verified: "Verified ✓",
-      clearProof: "Clear verification",
-      verifiedOn: "Verified on",
+      verified: "Match (SIM)",
+      clearProof: "Clear local reference",
+      verifiedOn: "Simulated on",
       copyTx: "Copy TX",
     };
   }, [lang, verifying]);
 
   const onVerifySim = async () => {
-    if (!canVerify || verifying || busyPhotos) return;
-    if (!lot || hashHex === "—") return;
+    if (!proofsReady || !canVerify || verifying || busyPhotos) return;
+    if (!lot || !validDigest(hashHex)) return;
 
     try {
       setVerifying(true);
 
-      const res = await verifyOnStarknetSim({
+      const res = await verifyOnCardanoSim({
         lotId: lot.id,
         hashHex,
         payload: hashPayload,
       });
 
+      const latest = photoContextRef.current;
+      if (!latest.alive || latest.scope !== photoScope || latest.lot !== lot ||
+          !res.ok || res.network !== "cardano-sim") return;
       setSimResult(res);
 
       // ✅ persist proof in store
@@ -963,7 +935,7 @@ export default function LotDetailsScreen() {
     clearProofForLot(lot.id);
     setSimResult(null);
 
-    const msg = lang === "es" ? "Verificación borrada." : "Verification cleared.";
+    const msg = lang === "es" ? "Referencia local eliminada." : "Local reference cleared.";
     if (Platform.OS === "web") {
       // @ts-ignore
       globalThis?.alert?.(msg);
@@ -980,217 +952,77 @@ export default function LotDetailsScreen() {
   /** ---------------------------
    * ✅ STATUS + TIMELINE
    * --------------------------*/
-  type VerifyStatus = "not_verified" | "verified" | "tampered";
-
-  const status: VerifyStatus = useMemo(() => {
-    if (!existingProof?.txHash) return "not_verified";
-    if (existingProof?.hash && hashHex !== "—" && existingProof.hash !== hashHex) return "tampered";
-    return "verified";
-  }, [existingProof?.txHash, existingProof?.hash, hashHex]);
+  const status = !lot || !existingProof || existingProof.lotId !== lot.id ||
+    !validDigest(hashHex) || !validDigest(existingProof.hash) ||
+    !/^0x[a-f0-9]{64}$/i.test(existingProof.txHash) ||
+    !Number.isSafeInteger(existingProof.blockNumber) || existingProof.blockNumber < 0 ||
+    !Number.isSafeInteger(existingProof.ts) || existingProof.ts <= 0 || existingProof.ts > 8640000000000000
+    ? "not_verified" : existingProof.hash.toLowerCase() === hashHex.toLowerCase() ? "verified" : "tampered";
 
   const statusLabel = useMemo(() => {
+    if (hashFailed) return lang === "es" ? "CÁLCULO NO DISPONIBLE" : "HASH UNAVAILABLE";
+    if (!validDigest(hashHex) || !proofsReady) return lang === "es" ? "COMPROBANDO…" : "CHECKING…";
     if (status === "verified") return ui.statusVerified;
     if (status === "tampered") return ui.statusTampered;
     return ui.statusNotVerified;
-  }, [status, ui.statusVerified, ui.statusTampered, ui.statusNotVerified]);
-
-  const statusDotStyle = useMemo(() => {
-    if (status === "verified") return styles.dotVerified;
-    if (status === "tampered") return styles.dotTampered;
-    return styles.dotNotVerified;
-  }, [status, styles.dotVerified, styles.dotTampered, styles.dotNotVerified]);
-
-  const statusPillStyle = useMemo(() => {
-    if (status === "verified") return styles.statusVerified;
-    if (status === "tampered") return styles.statusTampered;
-    return styles.statusNotVerified;
-  }, [status, styles.statusVerified, styles.statusTampered, styles.statusNotVerified]);
+  }, [hashFailed, hashHex, lang, proofsReady, status, ui.statusVerified, ui.statusTampered, ui.statusNotVerified]);
 
   const timeline = useMemo(() => {
     const hashedReady = hashHex !== "—";
-    const verifiedTs = existingProof?.ts;
+    const verifiedTs = status === "verified" ? existingProof?.ts : undefined;
 
     return {
       created: createdAt ? formatDate(createdAt) : "",
       hashed: hashedReady ? (lang === "es" ? "Listo ✓" : "Ready ✓") : "",
       verified: verifiedTs ? formatDate(verifiedTs) : "",
     };
-  }, [createdAt, hashHex, existingProof?.ts, lang]);
+  }, [createdAt, hashHex, existingProof?.ts, lang, status]);
 
   /** ---------------------------
    * ✅ Certificate (PDF)
    * --------------------------*/
-  const buildCertificateHtml = () => {
-    if (!lot) return "";
-
-    const product = getProductLabel(lot, lang);
-    const verified = status === "verified";
-
-    const txHash = existingProof?.txHash ?? "";
-    const blockNumber =
-      typeof existingProof?.blockNumber === "number" ? String(existingProof.blockNumber) : "";
-    const vDate = existingProof?.ts ? formatDate(existingProof.ts) : "";
-
-    const badge =
-      status === "verified"
-        ? certText.verified
-        : status === "tampered"
-        ? lang === "es"
-          ? "MANIPULADO"
-          : "TAMPERED"
-        : certText.notVerified;
-
-    const tamperedNote =
-      status === "tampered"
-        ? lang === "es"
-          ? "⚠️ Este lote está marcado como MANIPULADO: el hash actual no coincide con el hash verificado."
-          : "⚠️ This lot is marked as TAMPERED: current hash does not match verified hash."
-        : "";
-
-    return `<!doctype html>
-<html>
-<head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>AgriTrace Certificate</title>
-  <style>
-    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif; padding: 24px; color: #111; }
-    .wrap { max-width: 860px; margin: 0 auto; border: 1px solid #e5e7eb; border-radius: 16px; overflow: hidden; }
-    .top { padding: 18px 20px; background: #0b1220; color: #fff; display: flex; justify-content: space-between; align-items: center; gap: 14px; }
-    .brand { font-weight: 800; letter-spacing: .8px; font-size: 16px; }
-    .badge { background: ${
-      verified ? "#16a34a" : status === "tampered" ? "#dc2626" : "#6b7280"
-    }; color: #fff; padding: 8px 12px; border-radius: 999px; font-weight: 800; letter-spacing: .6px; font-size: 12px; }
-    .content { padding: 18px 20px; }
-    .h1 { font-size: 22px; font-weight: 900; margin: 0; letter-spacing: .3px; }
-    .sub { margin-top: 6px; color: #6b7280; font-weight: 700; }
-    .grid { margin-top: 14px; display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
-    .box { border: 1px solid #e5e7eb; border-radius: 12px; padding: 12px; background: #fff; }
-    .k { color: #6b7280; font-weight: 800; letter-spacing: .2px; font-size: 12px; }
-    .v { margin-top: 6px; font-weight: 800; font-size: 14px; word-break: break-word; }
-    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace; font-size: 12px; font-weight: 800; }
-    .footer { padding: 14px 20px; border-top: 1px solid #e5e7eb; color: #6b7280; font-weight: 700; font-size: 12px; line-height: 1.4; }
-    .warn { margin-top: 12px; padding: 12px; border-radius: 12px; border: 1px solid #fecaca; background: #fee2e2; color: #7f1d1d; font-weight: 800; }
-    .qr { margin-top: 8px; }
-    .small { font-size: 12px; }
-  </style>
-</head>
-<body>
-  <div class="wrap">
-    <div class="top">
-      <div class="brand">${escapeHtml("AgriTrace")}</div>
-      <div class="badge">${escapeHtml(badge)}</div>
-    </div>
-
-    <div class="content">
-      <p class="h1">${escapeHtml(certText.title)}</p>
-      <div class="sub">${escapeHtml(certText.subtitle)}</div>
-
-      ${tamperedNote ? `<div class="warn">${escapeHtml(tamperedNote)}</div>` : ``}
-
-      <div class="grid">
-        <div class="box">
-          <div class="k">${escapeHtml(lang === "es" ? "Producto" : "Product")}</div>
-          <div class="v">${escapeHtml(product)}</div>
-        </div>
-
-        <div class="box">
-          <div class="k">${escapeHtml(lang === "es" ? "Lote (ID)" : "Lot (ID)")}</div>
-          <div class="v mono">${escapeHtml(lot.id)}</div>
-        </div>
-
-        <div class="box">
-          <div class="k">${escapeHtml(lang === "es" ? "Origen" : "Origin")}</div>
-          <div class="v">${escapeHtml(lot.origin)}</div>
-        </div>
-
-        <div class="box">
-          <div class="k">${escapeHtml(lang === "es" ? "Cosecha" : "Harvest date")}</div>
-          <div class="v">${escapeHtml(lot.harvestDate)}</div>
-        </div>
-
-        <div class="box">
-          <div class="k">${escapeHtml("Batch")}</div>
-          <div class="v">${escapeHtml(lot.batch)}</div>
-        </div>
-
-        <div class="box">
-          <div class="k">${escapeHtml("Rating")}</div>
-          <div class="v">${escapeHtml(String(rating || 0))}/5</div>
-        </div>
-
-        <div class="box">
-          <div class="k">${escapeHtml("Hash (SHA-256)")}</div>
-          <div class="v mono">${escapeHtml(hashHex)}</div>
-        </div>
-
-        <div class="box">
-          <div class="k">${escapeHtml(lang === "es" ? "Verificación" : "Verification")}</div>
-          <div class="v small">
-            <div><b>${escapeHtml("TX")}:</b> <span class="mono">${escapeHtml(txHash || "-")}</span></div>
-            <div><b>${escapeHtml(lang === "es" ? "Bloque" : "Block")}:</b> ${escapeHtml(blockNumber || "-")}</div>
-            <div><b>${escapeHtml(lang === "es" ? "Fecha" : "Date")}:</b> ${escapeHtml(vDate || "-")}</div>
-          </div>
-        </div>
-      </div>
-
-      <div class="box qr" style="margin-top:12px;">
-        <div class="k">${escapeHtml(lang === "es" ? "Link público (QR)" : "Public link (QR)")}</div>
-        <div class="v mono">${escapeHtml(qrValue || "-")}</div>
-      </div>
-    </div>
-
-    <div class="footer">
-      ${escapeHtml(certText.note)}
-    </div>
-  </div>
-</body>
-</html>`;
-  };
+  const [reportIssue, setReportIssue] = useState<{scope:string; blocked:boolean} | null>(null);
+  const [reportBusy, setReportBusy] = useState(false);
+  const mayReport = !!lot && can("reports.view");
+  const reportReady = mayReport && proofsReady && validDigest(hashHex) &&
+    !hashFailed && !verifying && !busyPhotos && !publishing && !reportBusy;
 
   const onExportCertificate = async () => {
-    if (!lot) {
-      Alert.alert("AgriTrace", certText.missing);
-      return;
-    }
-
-    const html = buildCertificateHtml();
-    if (!html) {
-      Alert.alert("AgriTrace", certText.failed);
-      return;
-    }
-
+    const current = () => {
+      const ref = photoContextRef.current;
+      return ref.alive && ref.scope === photoScope && ref.lot === lot;
+    };
+    if (!lot || !reportReady || !current()) return;
+    setReportIssue(null);
     try {
-      if (Platform.OS === "web") {
-        // @ts-ignore
-        globalThis?.alert?.(certText.printing);
-        await Print.printAsync({ html });
+      const web = Platform.OS === "web";
+      const html = lotReport({
+        id: lot.id, product: getProductLabel(lot, lang), origin: lot.origin, batch: lot.batch,
+        harvest: shortDate(lot.harvestDate, es), digest: hashHex, status,
+        reference: status === "not_verified" ? undefined : existingProof?.ts,
+        active: !!lot.is_active, published: !!lot.is_public, url: qrValue,
+        issued: Date.now(), preview: web, es,
+      });
+      if (web) {
+        if (!openReport(html)) setReportIssue({scope:photoScope, blocked:true});
         return;
       }
-
-      const file = await Print.printToFileAsync({ html });
-      const uri = file?.uri;
-
-      if (!uri) {
-        Alert.alert("AgriTrace", certText.failed);
+      setReportBusy(true);
+      const available = await Sharing.isAvailableAsync();
+      if (!current()) return;
+      if (!available) {
+        await Print.printAsync({html});
         return;
       }
-
-      const canShare = await Sharing.isAvailableAsync();
-      if (canShare) {
-        await Sharing.shareAsync(uri, {
-          mimeType: "application/pdf",
-          UTI: "com.adobe.pdf",
-          dialogTitle: lang === "es" ? "Compartir certificado" : "Share certificate",
-        });
-      } else {
-        await Share.share({
-          message: lang === "es" ? "Certificado generado." : "Certificate generated.",
-          url: uri,
-        });
-      }
+      const file = await Print.printToFileAsync({html});
+      if (!current()) return;
+      if (!file.uri) throw Error("PDF unavailable");
+      await Sharing.shareAsync(file.uri, {mimeType:"application/pdf", UTI:"com.adobe.pdf",
+        dialogTitle: es ? "Compartir ficha interna" : "Share internal record"});
     } catch {
-      Alert.alert("AgriTrace", certText.failed);
+      if (current()) setReportIssue({scope:photoScope, blocked:false});
+    } finally {
+      if (photoContextRef.current.alive) setReportBusy(false);
     }
   };
 
@@ -1216,7 +1048,7 @@ export default function LotDetailsScreen() {
         ) : (
           <>
             <Text accessibilityRole="alert" style={styles.errorText}>
-              {lotsError}
+              {es ? "No se pudo cargar el lote." : "Could not load the lot."}
             </Text>
             <Pressable
               onPress={() => void refreshLots()}
@@ -1232,570 +1064,516 @@ export default function LotDetailsScreen() {
     );
   }
 
-  return (
-    <KeyboardAvoidingView
-      style={styles.page}
-      behavior={Platform.OS === "ios" ? "padding" : undefined}
-      keyboardVerticalOffset={Platform.OS === "ios" ? 60 : 0}
-    >
-      {/* Header */}
-      <View style={styles.headerRow}>
-        <Pressable
-          onPress={goBack}
-          style={({ pressed }) => [styles.backBtn, pressed && styles.pressed]}
-        >
-          <Text style={styles.backBtnText}>← {tt.back}</Text>
-        </Pressable>
+  const live = lot?.is_public === true && lot.is_active === true;
+  const visibility = live ? (es ? "QR público" : "Public QR") : (es ? "Sin QR público" : "No public QR");
+  const shareable = !!qrValue && live;
+  const ink = c.palette.accentText;
+  const orgName = organization.name;
+  const localOnly = /^https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?\//i.test(qrValue);
 
-        <View style={styles.headerRight}>
-          {/* Toggle idioma */}
-          <View style={styles.langWrap}>
-            <Pressable
-              onPress={() => setLang("en")}
-              style={({ pressed }) => [
-                styles.langBtn,
-                lang === "en" && styles.langBtnActive,
-                pressed && styles.pressed,
-              ]}
-            >
-              <Text style={[styles.langText, lang === "en" && styles.langTextActive]}>
-                EN
-              </Text>
-            </Pressable>
+  const history = lot && user?.id && can("records.view") ? (
+    <LotHistory key={JSON.stringify([user.id, organization.id, lot.id, lot.harvest_id])}
+      orgId={organization.id} lot={lot} es={es} theme={themeName} />
+  ) : null;
 
-            <Pressable
-              onPress={() => setLang("es")}
-              style={({ pressed }) => [
-                styles.langBtn,
-                lang === "es" && styles.langBtnActive,
-                pressed && styles.pressed,
-              ]}
-            >
-              <Text style={[styles.langText, lang === "es" && styles.langTextActive]}>
-                ES
-              </Text>
-            </Pressable>
-          </View>
-
-          {isOperator ? (
-            <Pressable
-              onPress={onEditLot}
-              disabled={busyPhotos}
-              style={({ pressed }) => [
-                styles.secondaryBtn,
-                pressed && styles.pressed,
-                busyPhotos && styles.disabled,
-              ]}
-            >
-              <Text style={styles.secondaryBtnText}>{ui.editLot}</Text>
-            </Pressable>
-          ) : null}
+  const privateArea = lot ? (
+    <View style={styles.tile}>
+      <View style={styles.line}>
+        <View style={styles.inline}>
+          <Ionicons name="lock-closed-outline" size={20} color={ink} />
+          <Text style={styles.sectionTitle}>{es ? "Uso interno" : "Internal only"}</Text>
         </View>
+        <Text style={styles.caption}>{es ? "Fuera del QR" : "Excluded from QR"}</Text>
       </View>
-
-      <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator>
-        <Text style={styles.eyebrow}>
-          {lang === "es" ? "TRAZABILIDAD DEL LOTE" : "LOT TRACEABILITY"}
-        </Text>
-        <Text style={styles.title}>{tt.lotDetailsTitle}</Text>
-        <Text style={styles.organizationName}>{organization.name}</Text>
-
-        {photoError ? (
-          <Text accessibilityRole="alert" style={[styles.errorText, { color: c.red }]}>
-            {photoError}
-          </Text>
-        ) : null}
-
-        {!lotId ? (
-          <Text style={styles.errorText}>{tt.missingLotId}</Text>
-        ) : !lot ? (
-          <Text style={styles.errorText}>
-            {tt.lotNotFound} {lotId}
-          </Text>
-        ) : (
-          <View style={styles.card}>
-            <Text style={styles.bigProduct}>{getProductLabel(lot, lang)}</Text>
-            <Text style={styles.badge}>{lot.id}</Text>
-            <Text style={[
-              styles.activityBadge,
-              lot.is_active === false
-                ? styles.activityInactive
-                : styles.activityActive,
-            ]}>
-              {lot.is_active === false
-                ? lang === "es" ? "Inactivo" : "Inactive"
-                : lang === "es" ? "Activo" : "Active"}
-            </Text>
-
-            {/* ✅ STATUS */}
-            <View style={styles.statusBox}>
-              <View style={styles.statusTopRow}>
-                <Text style={styles.sectionTitle}>{ui.statusTitle}</Text>
-
-                <View style={[styles.statusPill, statusPillStyle]}>
-                  <View style={styles.statusPillInner}>
-                    <View style={[styles.statusDot, statusDotStyle]} />
-                    <Text style={styles.statusPillText}>{statusLabel}</Text>
-                  </View>
-                </View>
-              </View>
-
-              {status === "tampered" ? (
-                <Text style={styles.tamperedHint}>⚠️ {ui.tamperedHint}</Text>
-              ) : null}
-            </View>
-
-            {/* ✅ TIMELINE */}
-            <View style={styles.timelineBox}>
-              <Text style={styles.sectionTitle}>{ui.timelineTitle}</Text>
-
-              <View style={styles.timelineRow}>
-                <Text style={styles.timelineLabel}>{ui.stepCreated}</Text>
-                <Text style={styles.timelineValue}>{timeline.created || "—"}</Text>
-              </View>
-
-              <View style={styles.timelineRow}>
-                <Text style={styles.timelineLabel}>{ui.stepHashed}</Text>
-                <Text style={styles.timelineValue}>{timeline.hashed || "—"}</Text>
-              </View>
-
-              <View style={styles.timelineRow}>
-                <Text style={styles.timelineLabel}>{ui.stepVerified}</Text>
-                <Text style={[styles.timelineValue, status === "tampered" && { color: "#dc2626" }]}>
-                  {timeline.verified || "—"}
-                </Text>
-              </View>
-            </View>
-
-            {/* ✅ QR */}
-            <View style={styles.qrBox}>
-              <Text style={styles.sectionTitle}>{qrText.qrTitle}</Text>
-              <Text style={styles.sectionSub}>{qrText.qrDesc}</Text>
-
-              <Text style={styles.sectionSub}>
-                {lot.is_public
-                  ? lang === "es" ? "Publicación: activada" : "Publication: enabled"
-                  : lang === "es" ? "Publicación: desactivada" : "Publication: disabled"}
-              </Text>
-
-              {publicationError ? (
-                <Text accessibilityRole="alert" style={[styles.errorText, { color: c.red }]}>
-                  {publicationError}
-                </Text>
-              ) : null}
-
-              {isOperator ? (
-                <Pressable
-                  accessibilityRole="button"
-                  disabled={publishing || busyPhotos || (!lot.is_public && !lot.is_active)}
-                  onPress={onChangePublication}
-                  style={[
-                    styles.secondaryBtn,
-                    { marginTop: spacing.md, alignSelf: "flex-start" },
-                    publishing || busyPhotos || (!lot.is_public && !lot.is_active)
-                      ? styles.disabled
-                      : null,
-                  ]}
-                >
-                  <Text style={styles.secondaryBtnText}>
-                    {publishing
-                      ? lang === "es" ? "Guardando..." : "Saving..."
-                      : lot.is_public
-                        ? lang === "es" ? "Retirar publicación" : "Unpublish"
-                        : lang === "es" ? "Publicar por QR" : "Publish for QR"}
-                  </Text>
+      <View style={styles.note}>
+        <Text style={styles.caption}>{es?"Cantidad asignada de la cosecha":"Allocated from harvest"}</Text>
+        <Text style={styles.datum}>{lotMass(lot,es)}</Text>
+        <Text style={styles.caption}>{es?"Peso de origen. La cantidad queda fuera del QR y del hash local.":"Source weight. This amount is excluded from the QR and the local digest."}</Text>
+      </View>
+      {lot.notes?.trim() ? (
+        <View style={styles.note}>
+          <Text style={styles.caption}>{es ? "Notas del lote" : "Lot notes"}</Text>
+          <Text style={styles.datum}>{lot.notes}</Text>
+        </View>
+      ) : null}
+      <View style={styles.line}>
+        <Text style={styles.datum}>{es ? "Fotos privadas" : "Private photos"} · {uploadedPhotos.length}/12</Text>
+        {isOperator && uploadedPhotos.length < 12 && (
+          <Pressable accessibilityRole="button" disabled={busyPhotos || publishing} onPress={onPickMorePhotos}
+            style={({pressed}) => [styles.outline, (pressed || publishing || busyPhotos) && styles.disabled]}>
+            <Ionicons name="cloud-upload-outline" size={18} color={ink} />
+            <Text style={styles.linkText}>{busyPhotos ? ui.uploading : ui.uploadPhotos}</Text>
+          </Pressable>
+        )}
+      </View>
+      {photoError && <Text accessibilityRole="alert" style={styles.errorText}>{photoError}</Text>}
+      {uploadedPhotos.length ? (
+        <View style={styles.wrap}>
+          {uploadedPhotos.map(uri => (
+            <View key={uri} style={styles.photoCard}>
+              <LotPhoto org={lot.organization_id} id={lot.id} value={uri} style={styles.photo} />
+              {isOperator && (
+                <Pressable accessibilityRole="button" disabled={busyPhotos || publishing} onPress={() => onRemoveUploadedPhoto(uri)}
+                  style={styles.outline}>
+                  <Text style={styles.linkText}>{ui.removePhoto}</Text>
                 </Pressable>
-              ) : null}
-
-              {!qrValue ? (
-                <Text style={styles.sectionSub}>
-                  {lang === "es"
-                    ? "El QR estará disponible cuando el lote esté publicado y activo."
-                    : "The QR will be available when the lot is published and active."}
-                </Text>
-              ) : QRCodeCmp ? (
-                <View style={styles.qrWrap}>
-                  <QRCodeCmp value={qrValue} size={180} />
-                </View>
-              ) : (
-                <Text style={styles.qrMissing}>{qrText.qrMissingLib}</Text>
-              )}
-
-              <View style={styles.qrActions}>
-                <Pressable
-                  disabled={!qrValue || publishing}
-                  onPress={onCopyQrLink}
-                  style={({ pressed }) => [styles.qrBtn, pressed && styles.pressed]}
-                >
-                  <Text style={styles.qrBtnText}>{qrText.qrCopy}</Text>
-                </Pressable>
-              </View>
-
-              <Text style={styles.qrValue} numberOfLines={2}>
-                {qrValue}
-              </Text>
-            </View>
-
-            {/* ✅ Photos (REAL uploaded) + controls */}
-            <View style={styles.photosSection}>
-              <View style={styles.photosHeaderRow}>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.sectionTitle}>{ui.managePhotosTitle}</Text>
-                  <Text style={styles.sectionSub}>
-                    {ui.managePhotosSub} {ui.maxPhotos}
-                  </Text>
-                </View>
-
-                {isOperator ? (
-                  <Pressable
-                    onPress={onPickMorePhotos}
-                    disabled={busyPhotos}
-                    style={({ pressed }) => [
-                      styles.photoActionBtn,
-                      pressed && !busyPhotos && styles.pressed,
-                      busyPhotos && styles.disabled,
-                    ]}
-                  >
-                    <Text style={styles.photoActionBtnText}>
-                      {busyPhotos ? ui.uploading : ui.uploadPhotos}
-                    </Text>
-                  </Pressable>
-                ) : null}
-              </View>
-
-              {uploadedPhotos.length === 0 ? (
-                <Text style={styles.emptyPhotos}>{ui.noUploadedPhotos}</Text>
-              ) : (
-                <View style={styles.photosRow}>
-                  {uploadedPhotos.map((uri) => (
-                    <View key={uri} style={styles.photoCard}>
-                      <Image source={{ uri }} style={styles.photo} />
-                      {isOperator ? (
-                        <Pressable
-                          disabled={busyPhotos}
-                          onPress={() => onRemoveUploadedPhoto(uri)}
-                          style={({ pressed }) => [styles.photoRemoveBtn, pressed && styles.pressed]}
-                        >
-                          <Text style={styles.photoRemoveBtnText}>{ui.removePhoto}</Text>
-                        </Pressable>
-                      ) : null}
-                    </View>
-                  ))}
-                </View>
               )}
             </View>
+          ))}
+        </View>
+      ) : <Text style={styles.help}>{es ? "Este lote aún no tiene fotos privadas." : "No private photos have been added."}</Text>}
+      {!!demoPhotos.length && (
+        <View style={styles.inline}>
+          <Image source={demoPhotos[0]} style={styles.sample} resizeMode="cover"/>
+          <Text style={styles.caption}>{es ? "Imagen de ejemplo del producto" : "Sample product image"}</Text>
+        </View>
+      )}
+    </View>
+  ) : null;
 
-            {/* ✅ Demo Photos (optional) */}
-            {demoPhotos.length > 0 ? (
-              <View style={styles.photosSection}>
-                <Text style={styles.sectionTitle}>{ui.demoPhotosTitle}</Text>
-                <Text style={styles.sectionSub}>{ui.demoPhotosSub}</Text>
-
-                <View style={styles.photosRow}>
-                  {demoPhotos.map((img, idx) => (
-                    <View key={idx} style={styles.photoCard}>
-                      <Image source={img} style={styles.photo} />
-                    </View>
-                  ))}
-                </View>
-              </View>
-            ) : null}
-
-            {/* ⭐ Rating */}
-            <View style={styles.ratingBox}>
-              <Text style={styles.sectionTitle}>{tt.ratingTitle}</Text>
-              <Text style={styles.sectionSub}>{tt.ratingDesc}</Text>
-
-              <View style={styles.starsRow}>
-                {[1, 2, 3, 4, 5].map((n) => (
-                  <Pressable
-                    key={n}
-                    disabled={!isOperator}
-                    onPress={() => onSetRating(n)}
-                    style={({ pressed }) => [
-                      styles.starBtn,
-                      pressed && isOperator && styles.pressed,
-                      !isOperator && styles.disabled,
-                    ]}
-                  >
-                    <Text style={[styles.star, n <= rating ? styles.starOn : styles.starOff]}>
-                      ★
-                    </Text>
-                  </Pressable>
-                ))}
-
-                <Text style={styles.ratingValue}>
-                  {tt.yourRating}: {rating}/5
-                </Text>
-              </View>
+  return (
+    <KeyboardAvoidingView style={{ flex: 1, backgroundColor: c.bg }}
+      behavior={Platform.OS === "ios" ? "padding" : undefined}
+      keyboardVerticalOffset={Platform.OS === "ios" ? 60 : 0}>
+      <ScrollView contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled">
+        <View style={[styles.sheet, compact && styles.mobile]}>
+          <View style={styles.line}>
+            <Pressable accessibilityRole="button" onPress={goBack} style={styles.link}>
+              <Ionicons name="arrow-back-outline" size={19} color={ink} />
+              <Text style={styles.linkText}>{es ? "Volver al catálogo" : "Back to catalog"}</Text>
+            </Pressable>
+            {isOperator && (
+              <Pressable accessibilityRole="button" onPress={onEditLot} disabled={busyPhotos || publishing}
+                style={({ pressed }) => [styles.solid, (pressed || busyPhotos || publishing) && styles.disabled]}>
+                <Ionicons name="create-outline" size={19} color="#FFFFFF" />
+                <Text style={styles.solidText}>{ui.editLot}</Text>
+              </Pressable>
+            )}
+          </View>
+          {!lot ? (
+            <View style={styles.tile}>
+              <Text accessibilityRole="alert" style={styles.sectionTitle}>
+                {es ? "El lote no está disponible." : "This lot is unavailable."}
+              </Text>
             </View>
-
-            {/* Lot fields */}
-            <View style={styles.row}>
-              <Text style={styles.label}>{tt.origin}</Text>
-              <Text style={styles.value}>{lot.origin}</Text>
-            </View>
-
-            <View style={styles.row}>
-              <Text style={styles.label}>{tt.harvestDate}</Text>
-              <Text style={styles.value}>{lot.harvestDate}</Text>
-            </View>
-
-            <View style={styles.row}>
-              <Text style={styles.label}>{tt.batch}</Text>
-              <Text style={styles.value}>{lot.batch}</Text>
-            </View>
-
-            {lot.notes ? (
-              <View style={styles.row}>
-                <Text style={styles.label}>{tt.notesOptional}</Text>
-                <Text style={styles.value}>{lot.notes}</Text>
-              </View>
-            ) : null}
-
-            {/* ✅ Verification */}
-            <View style={styles.verifyBox}>
-              <View style={styles.verifyHeaderRow}>
-                <Text style={styles.verifyTitle}>{verifyText.title}</Text>
-
-                {existingProof ? (
-                  <View style={styles.verifiedPill}>
-                    <Text style={styles.verifiedPillText}>{verifyText.verified}</Text>
-                  </View>
-                ) : null}
-              </View>
-
-              <Text style={styles.verifyText}>{verifyText.desc}</Text>
-
-              {existingProof ? (
-                <View style={styles.proofInfo}>
-                  <Text style={styles.proofLine}>
-                    {verifyText.tx}: {existingProof.txHash}
-                  </Text>
-                  <Text style={styles.proofLine}>
-                    {verifyText.block}: {existingProof.blockNumber}
-                  </Text>
-                  {verifiedDate ? (
-                    <Text style={styles.proofLine}>
-                      {verifyText.verifiedOn}: {verifiedDate}
-                    </Text>
-                  ) : null}
-
-                  <View style={styles.proofActions}>
-                    <Pressable
-                      onPress={onCopyTx}
-                      style={({ pressed }) => [styles.actionBtn, pressed && styles.pressed]}
-                    >
-                      <Text style={styles.actionBtnText}>{verifyText.copyTx}</Text>
-                    </Pressable>
-
-                    {canVerify ? (
-                      <Pressable
-                        onPress={onClearProof}
-                        style={({ pressed }) => [styles.clearBtn, pressed && styles.pressed]}
-                      >
-                        <Text style={styles.clearBtnText}>{verifyText.clearProof}</Text>
-                      </Pressable>
-                    ) : null}
-                  </View>
-                </View>
-              ) : null}
-
-              <View style={styles.hashRow}>
-                <Text style={styles.hashLabel}>{verifyText.hashTitle}</Text>
-                <Text style={styles.hashValue} numberOfLines={2}>
-                  {hashHex}
-                </Text>
-
-                <View style={styles.hashActions}>
-                  <Pressable
-                    onPress={onCopyHash}
-                    style={({ pressed }) => [styles.actionBtn, pressed && styles.pressed]}
-                  >
-                    <Text style={styles.actionBtnText}>{verifyText.copyHash}</Text>
-                  </Pressable>
-
-                  <Pressable
-                    onPress={onVerifySim}
-                    disabled={verifying || !canVerify || busyPhotos}
-                    style={({ pressed }) => [
-                      styles.verifyBtn,
-                      pressed && !verifying && styles.pressed,
-                      verifying && styles.disabled,
-                    ]}
-                  >
-                    <Text style={styles.verifyBtnText}>{verifyText.verify}</Text>
-                  </Pressable>
-                </View>
-              </View>
-
-              <View style={styles.payloadBox}>
-                <Text style={styles.payloadTitle}>{verifyText.payloadTitle}</Text>
-                <Text style={styles.payloadText} numberOfLines={6}>
-                  {hashPayload}
-                </Text>
-                <Pressable
-                  onPress={onCopyPayload}
-                  style={({ pressed }) => [styles.payloadBtn, pressed && styles.pressed]}
-                >
-                  <Text style={styles.payloadBtnText}>
-                    {lang === "es" ? "Copiar payload" : "Copy payload"}
-                  </Text>
-                </Pressable>
-              </View>
-
-              {simResult ? (
-                <View style={styles.simBox}>
-                  <Text style={styles.simTitle}>
-                    {lang === "es" ? "Resultado Simulado" : "Simulated Result"}
-                  </Text>
-                  <Text style={styles.simLine}>
-                    {verifyText.net}: {simResult.network}
-                  </Text>
-                  <Text style={styles.simLine}>
-                    {verifyText.tx}: {simResult.txHash}
-                  </Text>
-                  <Text style={styles.simLine}>
-                    {verifyText.block}: {simResult.blockNumber}
-                  </Text>
-                </View>
-              ) : null}
-
-              <View style={styles.actions}>
-                <Pressable
-                  onPress={onExportCertificate}
-                  style={({ pressed }) => [styles.certificateBtn, pressed && styles.pressed]}
-                >
-                  <Text style={styles.certificateBtnText}>
-                    {Platform.OS === "web" ? certText.btnWeb : certText.btnMobile}
-                  </Text>
-                </Pressable>
-
-                <Pressable
-                  onPress={onCopyId}
-                  style={({ pressed }) => [styles.actionBtn, pressed && styles.pressed]}
-                >
-                  <Text style={styles.actionBtnText}>{tt.copyId}</Text>
-                </Pressable>
-
-                <Pressable
-                  onPress={onShare}
-                  style={({ pressed }) => [styles.actionBtn, pressed && styles.pressed]}
-                >
-                  <Text style={styles.actionBtnText}>{tt.share}</Text>
-                </Pressable>
-              </View>
-            </View>
-
-            {/* Reviews */}
-            <View style={styles.reviewsBox}>
-              <Text style={styles.sectionTitle}>{tt.reviewsTitle}</Text>
-
-              <TextInput
-                style={styles.reviewInput}
-                value={reviewText}
-                onChangeText={setReviewText}
-                placeholder={tt.reviewPlaceholder}
-                placeholderTextColor={c.muted}
-                multiline
-              />
-
-              <View style={styles.reviewActions}>
-                <Pressable
-                  onPress={onSubmitReview}
-                  style={({ pressed }) => [styles.reviewBtn, pressed && styles.pressed]}
-                >
-                  <Text style={styles.reviewBtnText}>{tt.submitReview}</Text>
-                </Pressable>
-              </View>
-
-              {reviews.length === 0 ? (
-                <Text style={styles.emptyReviews}>{tt.noReviewsYet}</Text>
-              ) : (
-                <View style={styles.reviewsList}>
-                  {reviews.map((r) => (
-                    <View key={r.id} style={styles.reviewCard}>
-                      <Text style={styles.reviewText}>{r.text}</Text>
-
-                      <View style={styles.reviewFooter}>
-                        <Text style={styles.reviewDate}>
-                          {new Date(r.ts).toLocaleDateString()}
-                        </Text>
-
-                        {isOperator ? (
-                          <Pressable
-                            onPress={() => onDeleteReview(r.id)}
-                            style={({ pressed }) => [styles.reviewDeleteBtn, pressed && styles.pressed]}
-                          >
-                            <Text style={styles.reviewDeleteText}>{tt.delete}</Text>
-                          </Pressable>
-                        ) : null}
+          ) : (
+            <>
+              <View style={[styles.columns, compact && styles.stack]}>
+                <View style={[styles.group, !compact && styles.grow]}>
+                  <View style={styles.hero}>
+                    <View style={styles.line}>
+                      <Text style={styles.brandName}>CampoTrace</Text>
+                      <View style={styles.tag}>
+                        <Ionicons name="leaf-outline" size={16} color={ink} />
+                        <Text style={styles.tagText}>{lot.is_active === false
+                          ? (es ? "Inactivo" : "Inactive") : (es ? "Activo" : "Active")}</Text>
                       </View>
                     </View>
-                  ))}
+                    <Text accessibilityRole="header" style={[styles.productName, compact && styles.smallProduct]}>{getProductLabel(lot, lang)}</Text>
+                    <View style={styles.inline}>
+                      <Ionicons name="location-outline" size={19} color={ink} />
+                      <Text style={styles.location}>{lot.origin?.trim().replace(/\s*,\s*/g, ", ") || "—"}</Text>
+                    </View>
+                    <View style={[styles.facts, compact && styles.wrap]}>
+                      <View style={styles.fact}>
+                        <Text style={styles.caption}>{es ? "Cosecha" : "Harvest date"}</Text>
+                        <Text style={styles.datum}>{shortDate(lot.harvestDate, es)}</Text>
+                      </View>
+                      <View style={styles.fact}>
+                        <Text style={styles.caption}>{es ? "Código de lote" : "Batch"}</Text>
+                        <Text style={styles.datum}>{lot.batch || "—"}</Text>
+                      </View>
+                      <View style={styles.fact}>
+                        <Text style={styles.caption}>{es ? "Organización" : "Organization"}</Text>
+                        <Text style={styles.datum}>{orgName}</Text>
+                      </View>
+                    </View>
+                    <View style={[styles.line, styles.idRow]}>
+                      <Text selectable style={styles.code}>{lot.id}</Text>
+                      <Pressable accessibilityRole="button" onPress={onCopyId} style={styles.link}>
+                        <Ionicons name="copy-outline" size={16} color={ink} />
+                        <Text style={styles.linkText}>{es ? "Copiar ID" : "Copy ID"}</Text>
+                      </Pressable>
+                    </View>
+                  </View>
+                  {!compact && history}
+                  {!compact && privateArea}
                 </View>
-              )}
-            </View>
-          </View>
-        )}
-      </ScrollView>
+                <View style={[styles.tile, !compact && styles.qrSide]}>
+                  <View style={styles.line}>
+                    <Text style={styles.sectionTitle}>{es ? "Ficha pública" : "Public record"}</Text>
+                    <View style={styles.tag}>
+                      <Ionicons name={live ? "globe-outline" : "lock-closed-outline"} size={16} color={ink} />
+                      <Text style={styles.tagText}>{visibility}</Text>
+                    </View>
+                  </View>
+                  <Text style={styles.help}>{live
+                    ? (es ? "El enlace muestra el producto, origen, cosecha, código e ID." : "The link shows the product, origin, harvest date, batch and ID.")
+                    : (es ? "El público no puede consultar este lote por QR." : "This lot is unavailable through the public QR.")}</Text>
+                  {shareable ? (
+                    <>
+                      {QRCodeCmp ? (
+                        <View style={styles.white}>
+                          <QRCodeCmp value={qrValue} size={Math.max(100, Math.min(178, width - 124))} />
+                        </View>
+                      ) : <Text style={styles.help}>{qrText.qrMissingLib}</Text>}
+                      <Text selectable style={styles.url}>{qrValue}</Text>
+                      {localOnly && <Text style={styles.help}>{es
+                        ? "Este enlace local solo funciona en este equipo."
+                        : "This local link only works on this device."}</Text>}
+                      <View style={styles.wrap}>
+                        <Pressable accessibilityRole="button" disabled={publishing} style={styles.solid} onPress={onCopyQrLink}>
+                          <Ionicons name="copy-outline" size={17} color="white" />
+                          <Text style={styles.solidText}>{es ? "Copiar enlace" : "Copy link"}</Text>
+                        </Pressable>
+                        <Pressable accessibilityRole="button" disabled={publishing} style={styles.outline} onPress={onShare}>
+                          <Ionicons name="share-social-outline" size={17} color={ink} />
+                          <Text style={styles.linkText}>{es ? "Compartir" : "Share"}</Text>
+                        </Pressable>
+                      </View>
+                    </>
+                  ) : live ? (
+                    <Text style={styles.help}>{es ? "Falta configurar la dirección pública del QR." : "The public QR address is not configured."}</Text>
+                  ) : (
+                    <View style={styles.placeholder}>
+                      <Ionicons name="qr-code-outline" size={36} color={ink} />
+                      <Text style={styles.help}>{!lot.is_active
+                        ? (es ? "Activa el lote antes de publicarlo." : "Activate the lot before publishing.")
+                        : (es ? "El código aparecerá cuando se publique el lote." : "The code will appear when the lot is published.")}</Text>
+                    </View>
+                  )}
+                  {publicationError && <Text accessibilityRole="alert" style={styles.errorText}>{publicationError}</Text>}
+                  {isOperator && (
+                    <Pressable accessibilityRole="button" onPress={onChangePublication}
+                      disabled={publishing || busyPhotos || (!lot.is_public && !lot.is_active)}
+                      style={({ pressed }) => [lot.is_public ? styles.outline : styles.solid,
+                        (pressed || publishing || busyPhotos || (!lot.is_public && !lot.is_active)) && styles.disabled]}>
+                      <Text style={lot.is_public ? styles.linkText : styles.solidText}>
+                        {publishing ? (es ? "Guardando…" : "Saving…") : lot.is_public
+                          ? (es ? "Retirar publicación" : "Unpublish") : (es ? "Publicar por QR" : "Publish for QR")}
+                      </Text>
+                    </Pressable>
+                  )}
+                </View>
+              </View>
+              {compact && history}
+              {compact && privateArea}
+              <View style={styles.tile}>
+                <Pressable accessibilityRole="button" accessibilityState={{expanded: showProof}}
+                  onPress={() => setProofScope(showProof ? "" : photoScope)} style={styles.fold}>
+                  <View style={[styles.inline, styles.grow]}>
+                    <Ionicons name="finger-print-outline" size={23} color={ink} />
+                    <View style={styles.grow}>
+                      <Text style={styles.sectionTitle}>{es ? "Integridad del registro" : "Record integrity"}</Text>
+                      <Text style={styles.sectionSub}>{es ? "Simulación local · SHA-256" : "Local simulation · SHA-256"}</Text>
+                    </View>
+                  </View>
+                  <Text style={[styles.caption, status === "tampered" && {color:c.red}]}>{statusLabel}</Text>
+                  <Ionicons name={showProof ? "chevron-up" : "chevron-down"} size={20} color={ink} />
+                </Pressable>
+                {status === "tampered" && <Text style={styles.help}>{ui.tamperedHint}</Text>}
+                {showProof && <>
+                  <View style={styles.timelineBox}>
+                    <Text style={styles.sectionTitle}>{ui.timelineTitle}</Text>
 
+                    <View style={styles.timelineRow}>
+                      <Text style={styles.timelineLabel}>{ui.stepCreated}</Text>
+                      <Text style={styles.timelineValue}>{timeline.created || "—"}</Text>
+                    </View>
+
+                    <View style={styles.timelineRow}>
+                      <Text style={styles.timelineLabel}>{ui.stepHashed}</Text>
+                      <Text style={styles.timelineValue}>{timeline.hashed || "—"}</Text>
+                    </View>
+
+                    <View style={styles.timelineRow}>
+                      <Text style={styles.timelineLabel}>{ui.stepVerified}</Text>
+                      <Text style={[styles.timelineValue, status === "tampered" && { color: "#dc2626" }]}>
+                        {timeline.verified || "—"}
+                      </Text>
+                    </View>
+                  </View>
+                  <View style={styles.verifyBox}>
+                    <Text style={styles.verifyText}>{verifyText.desc}</Text>
+
+                    {existingProof ? (
+                      <View style={styles.proofInfo}>
+                        <Text style={styles.proofLine}>
+                          {verifyText.tx}: {existingProof.txHash}
+                        </Text>
+                        <Text style={styles.proofLine}>
+                          {verifyText.block}: {existingProof.blockNumber}
+                        </Text>
+                        {verifiedDate ? (
+                          <Text style={styles.proofLine}>
+                            {verifyText.verifiedOn}: {verifiedDate}
+                          </Text>
+                        ) : null}
+
+                        <View style={styles.proofActions}>
+                          <Pressable
+                            onPress={onCopyTx}
+                            style={({ pressed }) => [styles.actionBtn, pressed && styles.pressed]}
+                          >
+                            <Text style={styles.actionBtnText}>{verifyText.copyTx}</Text>
+                          </Pressable>
+
+                          {canVerify ? (
+                            <Pressable
+                              onPress={onClearProof}
+                              style={({ pressed }) => [styles.clearBtn, pressed && styles.pressed]}
+                            >
+                              <Text style={styles.clearBtnText}>{verifyText.clearProof}</Text>
+                            </Pressable>
+                          ) : null}
+                        </View>
+                      </View>
+                    ) : null}
+
+                    <View style={styles.hashRow}>
+                      <Text style={styles.hashLabel}>{verifyText.hashTitle}</Text>
+                      <Text style={styles.hashValue} numberOfLines={2}>
+                        {hashHex}
+                      </Text>
+
+                      <View style={styles.hashActions}>
+                        <Pressable
+                          onPress={onCopyHash}
+                          style={({ pressed }) => [styles.actionBtn, pressed && styles.pressed]}
+                        >
+                          <Text style={styles.actionBtnText}>{verifyText.copyHash}</Text>
+                        </Pressable>
+
+                        <Pressable
+                          onPress={onVerifySim}
+                          disabled={!proofsReady || verifying || !canVerify || busyPhotos || !validDigest(hashHex)}
+                          style={({ pressed }) => [
+                            styles.verifyBtn,
+                            pressed && !verifying && styles.pressed,
+                            (!proofsReady || verifying || !canVerify || !validDigest(hashHex)) && styles.disabled,
+                          ]}
+                        >
+                          <Text style={styles.verifyBtnText}>{verifyText.verify}</Text>
+                        </Pressable>
+                      </View>
+                    </View>
+
+                    <View style={styles.payloadBox}>
+                      <Text style={styles.payloadTitle}>{verifyText.payloadTitle}</Text>
+                      <Text style={styles.sectionSub}>{es ? "Estos datos pueden incluir notas privadas. Evita compartirlos." : "This data may include private notes. Avoid sharing it."}</Text>
+                      <Text style={styles.payloadText} numberOfLines={6}>
+                        {hashPayload}
+                      </Text>
+                      <Pressable
+                        onPress={onCopyPayload}
+                        style={({ pressed }) => [styles.payloadBtn, pressed && styles.pressed]}
+                      >
+                        <Text style={styles.payloadBtnText}>
+                          {lang === "es" ? "Copiar datos" : "Copy data"}
+                        </Text>
+                      </Pressable>
+                    </View>
+
+                    {status === "verified" && simResult && simResult.txHash === existingProof?.txHash ? (
+                      <View style={styles.simBox}>
+                        <Text style={styles.simTitle}>
+                          {lang === "es" ? "Resultado Simulado" : "Simulated Result"}
+                        </Text>
+                        <Text style={styles.simLine}>
+                          {verifyText.net}: {simResult.network}
+                        </Text>
+                        <Text style={styles.simLine}>
+                          {verifyText.tx}: {simResult.txHash}
+                        </Text>
+                        <Text style={styles.simLine}>
+                          {verifyText.block}: {simResult.blockNumber}
+                        </Text>
+                      </View>
+                    ) : null}
+
+                    {mayReport && <>
+                      <Text style={styles.sectionTitle}>{es ? "Ficha de trazabilidad" : "Traceability record"}</Text>
+                      <Text style={styles.sectionSub}>{es
+                        ? "PDF interno con la huella del lote y el resultado local. Omite notas, fotos, reseñas e historial agrícola."
+                        : "Internal PDF with the lot digest and local result. Notes, photos, reviews and farm history are omitted."}</Text>
+                      <View style={styles.actions}>
+                        <Pressable accessibilityRole="button" disabled={!reportReady}
+                          onPress={onExportCertificate}
+                          style={({pressed}) => [styles.certificateBtn, pressed && styles.pressed, !reportReady && styles.disabled]}>
+                          <Text style={styles.certificateBtnText}>{Platform.OS === "web"
+                            ? (es ? "Vista previa PDF" : "PDF preview")
+                            : (es ? "Compartir PDF" : "Share PDF")}</Text>
+                        </Pressable>
+                      </View>
+                      {reportIssue?.scope === photoScope && <Text accessibilityRole="alert" style={[styles.help,{color:c.red}]}>
+                        {reportIssue.blocked
+                          ? (es ? "Permite las ventanas emergentes para este sitio y vuelve a intentarlo." : "Allow pop-ups for this site and try again.")
+                          : (es ? "No se pudo abrir la ficha. Inténtalo de nuevo." : "Could not open the record. Try again.")}
+                      </Text>}
+                    </>}
+                  </View>
+                </>}
+              </View>
+              <View style={styles.tile}>
+                <Pressable accessibilityRole="button" accessibilityState={{expanded: showFeedback}}
+                  onPress={() => setFeedbackScope(showFeedback ? "" : photoScope)} style={styles.fold}>
+                  <Ionicons name="chatbubbles-outline" size={22} color={ink} />
+                  <View style={styles.grow}>
+                    <Text style={styles.sectionTitle}>{es ? "Calificación y comentarios" : "Rating and reviews"}</Text>
+                    <Text style={styles.sectionSub}>{es ? "Guardados en este dispositivo" : "Saved on this device"}</Text>
+                  </View>
+                  <Ionicons name={showFeedback ? "chevron-up" : "chevron-down"} size={20} color={ink} />
+                </Pressable>
+                {showFeedback && <>
+                  <View style={styles.ratingBox}>
+                    <Text style={styles.sectionTitle}>{tt.ratingTitle}</Text>
+                    <Text style={styles.sectionSub}>{tt.ratingDesc}</Text>
+
+                    <View style={styles.starsRow}>
+                      {[1, 2, 3, 4, 5].map((n) => (
+                        <Pressable
+                          key={n}
+                          accessibilityRole="button"
+                          accessibilityLabel={es ? n + " de 5 estrellas" : n + " out of 5 stars"}
+                          disabled={!isOperator}
+                          onPress={() => onSetRating(n)}
+                          style={({ pressed }) => [
+                            styles.starBtn,
+                            pressed && isOperator && styles.pressed,
+                            !isOperator && styles.disabled,
+                          ]}
+                        >
+                          <Text style={[styles.star, n <= rating ? styles.starOn : styles.starOff]}>
+                            ★
+                          </Text>
+                        </Pressable>
+                      ))}
+
+                      <Text style={styles.ratingValue}>
+                        {tt.yourRating}: {rating}/5
+                      </Text>
+                    </View>
+                  </View>
+                  <View style={styles.reviewsBox}>
+                    <Text style={styles.sectionTitle}>{tt.reviewsTitle}</Text>
+
+                    <TextInput
+                      accessibilityLabel={tt.reviewsTitle}
+                      style={styles.reviewInput}
+                      editable={!!currentFeedback}
+                      value={reviewText}
+                      onChangeText={setReviewText}
+                      placeholder={tt.reviewPlaceholder}
+                      placeholderTextColor={c.muted}
+                      multiline
+                    />
+
+                    <View style={styles.reviewActions}>
+                      <Pressable
+                        onPress={onSubmitReview}
+                        style={({ pressed }) => [styles.reviewBtn, pressed && styles.pressed]}
+                      >
+                        <Text style={styles.reviewBtnText}>{tt.submitReview}</Text>
+                      </Pressable>
+                    </View>
+
+                    {reviews.length === 0 ? (
+                      <Text style={styles.emptyReviews}>{tt.noReviewsYet}</Text>
+                    ) : (
+                      <View style={styles.reviewsList}>
+                        {reviews.map((r) => (
+                          <View key={r.id} style={styles.reviewCard}>
+                            <Text style={styles.reviewText}>{r.text}</Text>
+
+                            <View style={styles.reviewFooter}>
+                              <Text style={styles.reviewDate}>
+                                {new Date(r.ts).toLocaleDateString()}
+                              </Text>
+
+                              {isOperator ? (
+                                <Pressable
+                                  onPress={() => onDeleteReview(r.id)}
+                                  style={({ pressed }) => [styles.reviewDeleteBtn, pressed && styles.pressed]}
+                                >
+                                  <Text style={styles.reviewDeleteText}>{tt.delete}</Text>
+                                </Pressable>
+                              ) : null}
+                            </View>
+                          </View>
+                        ))}
+                      </View>
+                    )}
+                  </View>
+                </>}
+              </View>
+            </>
+          )}
+        </View>
+      </ScrollView>
     </KeyboardAvoidingView>
   );
 }
 
-const detailColors = {
-  bg: colors.light.background,
-  card: colors.light.surface,
-  segmentBg: colors.light.surfaceSecondary,
-  text: colors.light.text,
-  muted: colors.light.textSecondary,
-  border: colors.light.border,
+const getDetailColors = (palette: (typeof colors)["light" | "dark"]) => ({
+  palette,
+  bg: palette.background,
+  card: palette.surface,
+  segmentBg: palette.surfaceSecondary,
+  text: palette.text,
+  muted: palette.background === colors.light.background ? "#506359" : palette.textSecondary,
+  border: palette.border,
   green: colors.brand.primary,
-  red: colors.light.error,
-};
+  red: palette.error,
+});
 
-type ThemeColors = typeof detailColors;
+type ThemeColors = ReturnType<typeof getDetailColors>;
 
 const makeStyles = (c: ThemeColors) =>
   StyleSheet.create({
+    sheet: { paddingHorizontal: layout.screenPadding, paddingTop: 18, gap: 16 },
+    mobile: { paddingHorizontal: 14, paddingTop: 10, gap: 12 },
+    columns: { flexDirection: "row", gap: 16, alignItems: "flex-start" },
+    stack: { flexDirection: "column", alignItems: "stretch", gap: 12 },
+    grow: { flex: 1, minWidth: 0 },
+    group: { gap: 16 },
+    line: { flexDirection: "row", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: 8 },
+    inline: { flexDirection: "row", alignItems: "center", gap: 8, maxWidth: "100%" },
+    wrap: { flexDirection: "row", flexWrap: "wrap", gap: 10, alignItems: "center" },
+    link: { flexDirection: "row", alignItems: "center", gap: 6, minHeight: 44, maxWidth: "100%" },
+    linkText: { color: c.palette.accentText, fontSize: 14, fontWeight: "600", flexShrink: 1 },
+    solid: { flexDirection: "row", alignItems: "center", justifyContent: "center", minHeight: 44, paddingHorizontal: 13, paddingVertical: 9,
+      backgroundColor: colors.brand.primary, borderRadius: radius.md, gap: 7, maxWidth: "100%" },
+    solidText: { fontSize: 14, color: "#fff", fontWeight: "700", flexShrink: 1 },
+    outline: { flexDirection: "row", alignItems: "center", justifyContent: "center", minHeight: 44, paddingHorizontal: 12, paddingVertical: 8,
+      borderRadius: radius.md, borderWidth: 1, borderColor: c.border, gap: 7, maxWidth: "100%" },
+    tile: { borderColor: c.border, borderWidth: 1, backgroundColor: c.card, borderRadius: radius.lg, padding: 16, gap: 12 },
+    qrSide: { width: "34%", minWidth: 322 },
+    hero: { borderColor: c.border, borderWidth: 1, borderRadius: radius.lg, padding: 18, gap: 9,
+      backgroundColor: c.bg === colors.dark.background ? "#183B2C" : "#E8F3ED" },
+    brandName: { color: c.palette.accentText, fontSize: 13, letterSpacing: 1.6, fontWeight: "800" },
+    tag: { flexDirection: "row", alignItems: "center", gap: 6, borderRadius: radius.full, paddingHorizontal: 10, paddingVertical: 6, backgroundColor: c.segmentBg, maxWidth:"100%" },
+    tagText: { fontSize: 13, color: c.palette.accentText, fontWeight: "700", flexShrink: 1 },
+    productName: { color: c.text, fontSize: 34, fontWeight: "800", letterSpacing: -0.6 },
+    smallProduct: { fontSize: 27 },
+    location: { color: c.text, fontSize: 16, fontWeight: "600", flexShrink: 1 },
+    facts: { flexDirection: "row", gap: 12, marginVertical: 10, flexWrap: "wrap" },
+    fact: { flexBasis: 126, flexGrow: 1, minWidth: 0, gap: 5 },
+    caption: { color: c.muted, fontSize: 13, fontWeight: "500", flexShrink: 1 },
+    datum: { color: c.text, fontSize: 15, fontWeight: "600", lineHeight: 21, flexShrink: 1 },
+    idRow: { borderTopWidth: 1, borderTopColor: c.bg === colors.dark.background ? "#39604B" : "#C6DCCF", paddingTop: 6 },
+    code: { color:c.text, fontSize: 14, fontWeight: "600", flexShrink: 1 },
+    note: { backgroundColor: c.segmentBg, borderRadius: radius.md, gap: 4, padding: 12 },
+    sample: { width: 48, height: 48, borderRadius: radius.sm },
+    white: { backgroundColor: "#FFFFFF", padding: 22, alignSelf: "center", borderRadius: radius.md },
+    url: { color: c.muted, fontSize: 13, lineHeight: 19, textAlign: "center" },
+    placeholder: { alignItems: "center", borderRadius: radius.md, gap: 9, backgroundColor: c.segmentBg, padding: 18 },
+    help: { color: c.muted, fontSize: 14, lineHeight: 20 },
+    fold: { flexDirection: "row", alignItems: "center", gap: 10, minHeight: 46, flexWrap: "wrap" },
     page: {
       flex: 1,
       backgroundColor: c.bg,
       paddingHorizontal: layout.screenPadding,
       paddingTop: spacing.xl,
-    },
-    eyebrow: {
-      color: colors.brand.primary,
-      fontSize: typography.size.xs,
-      fontWeight: typography.weight.bold,
-      letterSpacing: 2,
-      marginBottom: spacing.sm,
-    },
-    organizationName: {
-      color: c.muted,
-      fontSize: typography.size.md,
-      lineHeight: 25,
-      marginTop: spacing.sm,
-      marginBottom: spacing.sm,
-    },
-    activityBadge: {
-      alignSelf: "flex-start",
-      marginTop: spacing.sm,
-      paddingHorizontal: spacing.md,
-      paddingVertical: spacing.xs,
-      borderRadius: radius.full,
-      overflow: "hidden",
-      fontSize: typography.size.xs,
-      fontWeight: typography.weight.semibold,
-    },
-    activityActive: {
-      color: colors.brand.primaryDark,
-      backgroundColor: colors.brand.primaryLight,
-    },
-    activityInactive: {
-      color: c.muted,
-      backgroundColor: c.segmentBg,
     },
     scrollContent: {
       width: "100%",
@@ -1803,47 +1581,6 @@ const makeStyles = (c: ThemeColors) =>
       alignSelf: "center",
       paddingBottom: spacing.xxl,
     },
-
-    headerRow: {
-      width: "100%",
-      maxWidth: layout.maxContentWidth,
-      alignSelf: "center",
-      flexWrap: "wrap",
-      flexDirection: "row",
-      justifyContent: "space-between",
-      alignItems: "flex-start",
-      marginBottom: 14,
-      gap: 12,
-    },
-
-    headerRight: {
-      flexShrink: 1,
-      minWidth: 0,
-      flexDirection: "row",
-      alignItems: "center",
-      flexWrap: "wrap",
-      justifyContent: "flex-end",
-      gap: 10,
-      maxWidth: 650,
-    },
-
-    langWrap: {
-      flexDirection: "row",
-      borderWidth: 1,
-      borderColor: c.border,
-      borderRadius: 999,
-      overflow: "hidden",
-      backgroundColor: c.card,
-    },
-    langBtn: { minHeight: 48, justifyContent: "center", paddingVertical: 9, paddingHorizontal: 12 },
-    langBtnActive: { backgroundColor: c.segmentBg },
-    langText: {
-      color: c.muted,
-      fontWeight: typography.weight.bold,
-      letterSpacing: 0.6,
-      fontSize: 12,
-    },
-    langTextActive: { color: c.text },
 
     backBtn: { minHeight: 48, justifyContent: "center",
       backgroundColor: c.card,
@@ -1855,19 +1592,6 @@ const makeStyles = (c: ThemeColors) =>
       ...(Platform.OS === "web" ? ({ cursor: "pointer" } as any) : null),
     },
     backBtnText: { color: c.text, fontWeight: typography.weight.bold, letterSpacing: 0.6 },
-
-    modeBadge: {
-      color: c.text,
-      fontWeight: typography.weight.bold,
-      letterSpacing: 0.4,
-      backgroundColor: c.segmentBg,
-      borderWidth: 1,
-      borderColor: c.border,
-      paddingVertical: 8,
-      paddingHorizontal: 12,
-      borderRadius: 999,
-      fontSize: 12,
-    },
 
     secondaryBtn: { minHeight: 48, justifyContent: "center",
       borderWidth: 1,
@@ -1887,90 +1611,6 @@ const makeStyles = (c: ThemeColors) =>
     pressed: { opacity: 0.9, transform: [{ scale: 0.99 }] },
     disabled: { opacity: 0.55 },
 
-    title: {
-      color: c.text,
-      fontSize: typography.size.xxl,
-      fontWeight: typography.weight.bold,
-      letterSpacing: 1,
-      marginTop: 2,
-    },
-
-    card: {
-      marginTop: 12,
-      backgroundColor: c.card,
-      borderWidth: 1,
-      borderColor: c.border,
-      borderRadius: radius.lg,
-      padding: 14,
-    },
-
-    bigProduct: {
-      color: c.text,
-      fontSize: 22,
-      fontWeight: typography.weight.bold,
-      letterSpacing: 0.6,
-    },
-    badge: {
-      marginTop: 10,
-      alignSelf: "flex-start",
-      color: c.text,
-      fontWeight: typography.weight.bold,
-      letterSpacing: 0.4,
-      backgroundColor: c.segmentBg,
-      borderWidth: 1,
-      borderColor: c.border,
-      paddingVertical: 6,
-      paddingHorizontal: 10,
-      borderRadius: 999,
-      fontSize: 12,
-    },
-
-    /* ✅ STATUS */
-    statusBox: {
-      marginTop: 14,
-      borderWidth: 1,
-      borderColor: c.border,
-      backgroundColor: c.segmentBg,
-      borderRadius: radius.lg,
-      padding: 12,
-      gap: 8,
-    },
-    statusTopRow: {
-      flexDirection: "row",
-      justifyContent: "space-between",
-      alignItems: "center",
-      gap: 10,
-      flexWrap: "wrap",
-    },
-    statusPill: {
-      borderRadius: 999,
-      paddingVertical: 6,
-      paddingHorizontal: 10,
-      borderWidth: 1,
-      alignSelf: "flex-start",
-    },
-    statusPillInner: { flexDirection: "row", alignItems: "center", gap: 8 },
-    statusDot: { width: 10, height: 10, borderRadius: 999, backgroundColor: "#999" },
-    dotVerified: { backgroundColor: colors.light.success },
-    dotNotVerified: { backgroundColor: colors.light.warning },
-    dotTampered: { backgroundColor: colors.light.error },
-    statusPillText: {
-      fontWeight: typography.weight.bold,
-      letterSpacing: 0.6,
-      fontSize: 12,
-      color: "white",
-    },
-    statusVerified: { backgroundColor: colors.brand.primary, borderColor: colors.brand.primary },
-    statusNotVerified: { backgroundColor: colors.light.textSecondary, borderColor: colors.light.textSecondary },
-    statusTampered: { backgroundColor: colors.light.error, borderColor: colors.light.error },
-    tamperedHint: {
-      color: colors.light.error,
-      fontWeight: typography.weight.bold,
-      letterSpacing: 0.2,
-      lineHeight: 18,
-    },
-
-    /* ✅ TIMELINE */
     timelineBox: {
       marginTop: 12,
       borderWidth: 1,
@@ -1980,103 +1620,15 @@ const makeStyles = (c: ThemeColors) =>
       padding: 12,
       gap: 8,
     },
-    timelineRow: {
+    timelineRow: { flexWrap: "wrap",
       flexDirection: "row",
       justifyContent: "space-between",
       alignItems: "center",
       gap: 10,
     },
     timelineLabel: { color: c.text, fontWeight: typography.weight.bold, letterSpacing: 0.2 },
-    timelineValue: { color: c.muted, fontWeight: typography.weight.bold, letterSpacing: 0.2 },
+    timelineValue: { flexShrink: 1, color: c.muted, fontWeight: typography.weight.bold, letterSpacing: 0.2 },
 
-    qrBox: {
-      marginTop: 14,
-      borderWidth: 1,
-      borderColor: c.border,
-      backgroundColor: c.segmentBg,
-      borderRadius: radius.lg,
-      padding: 12,
-    },
-    qrWrap: {
-      marginTop: 12,
-      alignSelf: "center",
-      borderWidth: 1,
-      borderColor: c.border,
-      borderRadius: radius.lg,
-      overflow: "hidden",
-      backgroundColor: c.card,
-      padding: 12,
-    },
-    qrMissing: {
-      marginTop: 10,
-      color: c.muted,
-      fontWeight: typography.weight.semibold,
-      letterSpacing: 0.2,
-    },
-    qrActions: {
-      marginTop: 12,
-      flexDirection: "row",
-      justifyContent: "flex-end",
-    },
-    qrBtn: { minHeight: 48, justifyContent: "center",
-      borderWidth: 1,
-      borderColor: c.border,
-      backgroundColor: c.card,
-      paddingVertical: 10,
-      paddingHorizontal: 12,
-      borderRadius: 999,
-      ...(Platform.OS === "web" ? ({ cursor: "pointer" } as any) : null),
-    },
-    qrBtnText: {
-      color: c.text,
-      fontWeight: typography.weight.bold,
-      letterSpacing: 0.4,
-      fontSize: 12,
-    },
-    qrValue: {
-      marginTop: 10,
-      color: c.muted,
-      fontWeight: typography.weight.semibold,
-      letterSpacing: 0.2,
-    },
-
-    photosSection: {
-      marginTop: 14,
-      borderWidth: 1,
-      borderColor: c.border,
-      backgroundColor: c.segmentBg,
-      borderRadius: radius.lg,
-      padding: 12,
-    },
-    photosHeaderRow: { flexDirection: "row", alignItems: "flex-start", gap: 12 },
-    photoActionBtn: { minHeight: 48, justifyContent: "center",
-      borderWidth: 1,
-      borderColor: c.border,
-      backgroundColor: c.card,
-      paddingVertical: 10,
-      paddingHorizontal: 12,
-      borderRadius: 999,
-      ...(Platform.OS === "web" ? ({ cursor: "pointer" } as any) : null),
-    },
-    photoActionBtnText: {
-      color: c.text,
-      fontWeight: typography.weight.bold,
-      letterSpacing: 0.4,
-      fontSize: 12,
-    },
-    emptyPhotos: {
-      marginTop: 10,
-      color: c.muted,
-      fontWeight: typography.weight.semibold,
-      letterSpacing: 0.2,
-    },
-
-    photosRow: {
-      marginTop: 12,
-      flexDirection: "row",
-      gap: 10,
-      flexWrap: "wrap",
-    },
     photoCard: {
       width: 150,
       borderRadius: radius.md,
@@ -2085,22 +1637,7 @@ const makeStyles = (c: ThemeColors) =>
       borderColor: c.border,
       backgroundColor: c.card,
     },
-    photo: { width: "100%", height: 150, resizeMode: "cover" },
-    photoRemoveBtn: { minHeight: 48, justifyContent: "center",
-      borderTopWidth: 1,
-      borderTopColor: c.border,
-      backgroundColor: c.segmentBg,
-      paddingVertical: 8,
-      alignItems: "center",
-      ...(Platform.OS === "web" ? ({ cursor: "pointer" } as any) : null),
-    },
-    photoRemoveBtnText: {
-      color: c.text,
-      fontWeight: typography.weight.bold,
-      letterSpacing: 0.3,
-      fontSize: 12,
-    },
-
+    photo: { width: "100%", height: 150 },
     ratingBox: {
       marginTop: 14,
       borderWidth: 1,
@@ -2128,9 +1665,9 @@ const makeStyles = (c: ThemeColors) =>
       flexWrap: "wrap",
       gap: 6,
     },
-    starBtn: { paddingHorizontal: 2, paddingVertical: 2 },
+    starBtn: { minWidth: 40, minHeight: 44, alignItems: "center", justifyContent:"center" },
     star: { fontSize: 22, fontWeight: typography.weight.bold },
-    starOn: { color: c.green },
+    starOn: { color: c.palette.accentText },
     starOff: { color: c.muted },
     ratingValue: {
       marginLeft: 8,
@@ -2138,15 +1675,6 @@ const makeStyles = (c: ThemeColors) =>
       fontWeight: typography.weight.bold,
       letterSpacing: 0.2,
     },
-
-    row: { marginTop: 12 },
-    label: {
-      color: c.muted,
-      fontWeight: typography.weight.bold,
-      letterSpacing: 0.4,
-      fontSize: 12,
-    },
-    value: { marginTop: 6, color: c.text, fontSize: 14, letterSpacing: 0.2 },
 
     verifyBox: {
       marginTop: 14,
@@ -2156,38 +1684,11 @@ const makeStyles = (c: ThemeColors) =>
       borderRadius: radius.lg,
       padding: 12,
     },
-    verifyHeaderRow: {
-      flexDirection: "row",
-      alignItems: "center",
-      justifyContent: "space-between",
-      gap: 10,
-    },
-    verifyTitle: {
-      color: c.text,
-      fontSize: 14,
-      fontWeight: typography.weight.bold,
-      letterSpacing: 0.6,
-    },
     verifyText: {
       marginTop: 6,
       color: c.muted,
       fontWeight: typography.weight.medium,
       letterSpacing: 0.2,
-    },
-
-    verifiedPill: {
-      backgroundColor: c.green,
-      borderRadius: 999,
-      paddingVertical: 6,
-      paddingHorizontal: 10,
-      borderWidth: 1,
-      borderColor: c.green,
-    },
-    verifiedPillText: {
-      color: "white",
-      fontWeight: typography.weight.bold,
-      letterSpacing: 0.4,
-      fontSize: 12,
     },
 
     proofInfo: {
@@ -2430,74 +1931,4 @@ const makeStyles = (c: ThemeColors) =>
       fontSize: 12,
     },
 
-    pinOverlay: {
-      position: "absolute",
-      left: 0,
-      right: 0,
-      top: 0,
-      bottom: 0,
-      justifyContent: "center",
-      alignItems: "center",
-      padding: 20,
-    },
-    pinOverlayBg: {
-      position: "absolute",
-      left: 0,
-      right: 0,
-      top: 0,
-      bottom: 0,
-      backgroundColor: "rgba(0,0,0,0.45)",
-    },
-    pinBox: {
-      width: "100%",
-      maxWidth: 420,
-      backgroundColor: c.card,
-      borderWidth: 1,
-      borderColor: c.border,
-      borderRadius: radius.lg,
-      padding: 14,
-    },
-    pinTitle: {
-      color: c.text,
-      fontSize: 16,
-      fontWeight: typography.weight.bold,
-      letterSpacing: 0.6,
-      marginBottom: 10,
-    },
-    pinInput: {
-      borderWidth: 1,
-      borderColor: c.border,
-      backgroundColor: c.segmentBg,
-      color: c.text,
-      borderRadius: radius.md,
-      paddingVertical: 12,
-      paddingHorizontal: 12,
-      fontSize: 16,
-      fontWeight: typography.weight.bold,
-      letterSpacing: 6,
-      textAlign: "center",
-    },
-    pinButtonsRow: {
-      flexDirection: "row",
-      justifyContent: "space-between",
-      marginTop: 12,
-    },
-    pinCancelBtn: {
-      backgroundColor: c.card,
-      borderWidth: 1,
-      borderColor: c.border,
-      paddingVertical: 10,
-      paddingHorizontal: 14,
-      borderRadius: 999,
-    },
-    pinCancelText: { color: c.text, fontWeight: typography.weight.bold, letterSpacing: 0.6 },
-    pinConfirmBtn: {
-      backgroundColor: c.green,
-      borderWidth: 1,
-      borderColor: c.green,
-      paddingVertical: 10,
-      paddingHorizontal: 14,
-      borderRadius: 999,
-    },
-    pinConfirmText: { color: "white", fontWeight: typography.weight.bold, letterSpacing: 0.6 },
   });

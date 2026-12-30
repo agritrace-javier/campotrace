@@ -1,5 +1,4 @@
-// app/hash.ts
-import type { Lot } from "./lots";
+import type { Lot } from "../features/lots/lots";
 
 /**
  * ✅ Deterministic hash helper (SHA-256) without extra dependencies.

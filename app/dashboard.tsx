@@ -1,3 +1,5 @@
+import { useLots } from "../src/features/lots/lots-store";
+import { colors } from "../src/theme/tokens";
 import { useRouter } from "expo-router";
 import { useEffect } from "react";
 import {
@@ -11,6 +13,9 @@ import { useAuth } from "../src/features/auth";
 import { Dashboard } from "../src/features/lots/Dashboard";
 
 export default function DashboardScreen() {
+  const { lang, themeName } = useLots();
+  const es = lang === "es";
+  const styles = themedStyles[themeName];
   const router = useRouter();
 
   const {
@@ -49,7 +54,7 @@ export default function DashboardScreen() {
         <ActivityIndicator size="large" />
 
         <Text style={styles.loadingText}>
-          Preparing your AgriTrace workspace...
+          {es ? "Preparando tu espacio de CampoTrace..." : "Preparing your CampoTrace workspace..."}
         </Text>
       </View>
     );
@@ -58,18 +63,20 @@ export default function DashboardScreen() {
   return <Dashboard />;
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (isDark: boolean) => StyleSheet.create({
   loadingScreen: {
     flex: 1,
     alignItems: "center",
     justifyContent: "center",
     gap: 14,
-    backgroundColor: "#F4F6F1",
+    backgroundColor: (isDark ? colors.dark.background : "#F4F6F1"),
   },
 
   loadingText: {
-    color: "#58675F",
+    color: (isDark ? colors.dark.textSecondary : "#58675F"),
     fontSize: 14,
     fontWeight: "700",
   },
 });
+
+const themedStyles = { light: makeStyles(false), dark: makeStyles(true) };

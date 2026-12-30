@@ -3,6 +3,10 @@ import { supabase } from "@/src/services/supabase/client";
 export type HarvestUnit = "kg" | "g" | "lb";
 
 export type Harvest = {
+  allocated?: number;
+  available?: number | null;
+  pending_count?: number;
+  pending_id?: string | null;
   id: string;
   organization_id: string;
   planting_id: string;
@@ -95,7 +99,7 @@ export async function getHarvestsByPlanting(
   plantingId: string
 ): Promise<Harvest[]> {
   const { data, error } = await supabase
-    .from("harvests")
+    .from("ct69_harvest_balance")
     .select("*")
     .eq("organization_id", organizationId)
     .eq("planting_id", plantingId)
@@ -115,7 +119,7 @@ export async function getHarvestById(
   harvestId: string
 ): Promise<Harvest | null> {
   const { data, error } = await supabase
-    .from("harvests")
+    .from("ct69_harvest_balance")
     .select("*")
     .eq("organization_id", organizationId)
     .eq("id", harvestId)
@@ -168,7 +172,7 @@ export async function createHarvest(
     throw error;
   }
 
-  return data as Harvest;
+  return { ...data, allocated:0, pending_count:0, available:data.quantity } as Harvest;
 }
 
 export async function updateHarvest(
@@ -241,7 +245,7 @@ export async function getActiveHarvestsByOrganization(
   }
 
   const { data, error } = await supabase
-    .from("harvests")
+    .from("ct69_harvest_balance")
     .select("*")
     .eq("organization_id", id)
     .eq("is_active", true)

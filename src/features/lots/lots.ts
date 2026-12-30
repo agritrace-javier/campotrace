@@ -1,14 +1,15 @@
-// app/lots.ts
-import type { Lang } from "./i18n";
+import type { Lang } from "../../constants/i18n";
 
 /**
- * Canonical Lot model for AgriTrace.
+ * Canonical Lot model for CampoTrace.
  * - product_en / product_es are strings (can be custom like "Papaya")
  * - createdAt/photos are optional for backward compatibility
  */
 export type Lot = {
   organization_id?: string;
   harvest_id?: string;
+  allocation_quantity?: number | null;
+  allocation_unit?: string | null;
   owner_id?: string;
   is_active?: boolean;
   is_public?: boolean;

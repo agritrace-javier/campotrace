@@ -1,3 +1,4 @@
+import { useLots } from "../lots/lots-store";
 import { useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
@@ -36,6 +37,9 @@ export function CreateCropTypeForm({
   organizationId,
   onCreated,
 }: Props) {
+  const { themeName } = useLots();
+  const palette = colors[themeName];
+  const styles = themedStyles[themeName];
   const { organization, hasActiveMembership, can } = useAuth();
   const [name, setName] = useState("");
   const [isSaving, setIsSaving] = useState(false);
@@ -109,7 +113,7 @@ export function CreateCropTypeForm({
         value={name}
         onChangeText={setName}
         placeholder="Example: Coffee"
-        placeholderTextColor={colors.light.textSecondary}
+        placeholderTextColor={palette.textSecondary}
         accessibilityLabel="Crop type name, required"
         editable={!isSaving}
         autoCapitalize="words"
@@ -140,39 +144,39 @@ export function CreateCropTypeForm({
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (palette: (typeof colors)["light" | "dark"]) => StyleSheet.create({
   card: {
-    backgroundColor: colors.light.surface,
+    backgroundColor: palette.surface,
     borderWidth: 1,
-    borderColor: colors.light.border,
+    borderColor: palette.border,
     borderRadius: radius.lg,
     padding: spacing.lg,
     gap: spacing.md,
   },
   heading: {
-    color: colors.light.text,
+    color: palette.text,
     fontSize: typography.size.lg,
     fontWeight: typography.weight.bold,
   },
   description: {
-    color: colors.light.textSecondary,
+    color: palette.textSecondary,
     fontSize: typography.size.md,
   },
   label: {
-    color: colors.light.text,
+    color: palette.text,
     fontSize: typography.size.sm,
     fontWeight: typography.weight.semibold,
   },
   input: {
     minHeight: 48,
     borderWidth: 1,
-    borderColor: colors.light.border,
+    borderColor: palette.border,
     borderRadius: radius.md,
     paddingHorizontal: spacing.md,
-    color: colors.light.text,
+    color: palette.text,
   },
   error: {
-    color: colors.light.error,
+    color: palette.error,
     fontSize: typography.size.sm,
   },
   button: {
@@ -194,3 +198,5 @@ const styles = StyleSheet.create({
     opacity: 0.6,
   },
 });
+
+const themedStyles = { light: makeStyles(colors.light), dark: makeStyles(colors.dark) };

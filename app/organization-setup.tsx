@@ -1,3 +1,5 @@
+import { useLots } from "../src/features/lots/lots-store";
+import { colors } from "../src/theme/tokens";
 import { useRouter } from "expo-router";
 import { useEffect, useMemo, useState } from "react";
 import {
@@ -34,6 +36,9 @@ function createSlug(value: string): string {
 }
 
 export default function OrganizationSetupScreen() {
+  const { themeName, lang } = useLots();
+  const es = lang === "es";
+  const styles = themedStyles[themeName];
   const router = useRouter();
 
   const {
@@ -126,11 +131,11 @@ export default function OrganizationSetupScreen() {
 
     if (!normalizedName) {
       const message =
-        "Enter your organization name.";
+        (es ? "Escribe el nombre de la organización." : "Enter your organization name.");
 
       setErrorMsg(message);
       notify(
-        "Organization name required",
+        (es ? "Falta el nombre" : "Organization name required"),
         message
       );
       return;
@@ -138,11 +143,11 @@ export default function OrganizationSetupScreen() {
 
     if (normalizedName.length < 2) {
       const message =
-        "Organization name must contain at least 2 characters.";
+        (es ? "El nombre debe tener al menos 2 caracteres." : "Organization name must contain at least 2 characters.");
 
       setErrorMsg(message);
       notify(
-        "Organization name too short",
+        (es ? "Nombre demasiado corto" : "Organization name too short"),
         message
       );
       return;
@@ -150,11 +155,11 @@ export default function OrganizationSetupScreen() {
 
     if (!normalizedSlug) {
       const message =
-        "Enter a valid organization slug.";
+        (es ? "Escribe un identificador válido." : "Enter a valid organization slug.");
 
       setErrorMsg(message);
       notify(
-        "Organization slug required",
+        (es ? "Falta el identificador" : "Organization slug required"),
         message
       );
       return;
@@ -162,11 +167,11 @@ export default function OrganizationSetupScreen() {
 
     if (normalizedSlug.length < 3) {
       const message =
-        "Organization slug must contain at least 3 characters.";
+        (es ? "El identificador debe tener al menos 3 caracteres." : "Organization slug must contain at least 3 characters.");
 
       setErrorMsg(message);
       notify(
-        "Organization slug too short",
+        (es ? "Identificador demasiado corto" : "Organization slug too short"),
         message
       );
       return;
@@ -174,11 +179,11 @@ export default function OrganizationSetupScreen() {
 
     if (!user) {
       const message =
-        "Your authenticated session is not available. Please log in again.";
+        (es ? "Vuelve a iniciar sesión para continuar." : "Your authenticated session is not available. Please log in again.");
 
       setErrorMsg(message);
       notify(
-        "Session unavailable",
+        (es ? "Sesión no disponible" : "Session unavailable"),
         message
       );
       return;
@@ -186,7 +191,7 @@ export default function OrganizationSetupScreen() {
 
     setBusy(true);
     setStatus(
-      "Creating your AgriTrace organization..."
+      (es ? "Creando tu organización…" : "Creating your CampoTrace organization...")
     );
 
     try {
@@ -220,43 +225,29 @@ export default function OrganizationSetupScreen() {
       }
 
       setStatus(
-        "Activating Owner access..."
+        (es ? "Activando el acceso de propietario…" : "Activating Owner access...")
       );
 
       await refreshMembership();
 
       setStatus(
-        "Organization ready."
+        (es ? "Organización creada." : "Organization ready.")
       );
 
       router.replace("/dashboard");
     } catch (error) {
-      const rawMessage =
-        error instanceof Error
-          ? error.message
-          : "Unable to create organization.";
-
-      let message = rawMessage;
-
-      if (
-        rawMessage
-          .toLowerCase()
-          .includes("duplicate") ||
-        rawMessage
-          .toLowerCase()
-          .includes("unique") ||
-        rawMessage
-          .toLowerCase()
-          .includes("already exists")
-      ) {
-        message =
-          "That organization slug is already in use. Choose a different slug and try again.";
-      }
+      const conflict = error && typeof error === "object" && (
+        ("code" in error && error.code === "23505") ||
+        ("message" in error && /duplicate|unique|already exists/i.test(String(error.message)))
+      );
+      const message = conflict
+        ? (es ? "Ese identificador ya está en uso. Elige otro." : "That organization ID is taken. Choose another.")
+        : (es ? "No se pudo confirmar la creación. Revisa el panel antes de volver a intentarlo." : "Could not confirm creation. Check your dashboard before trying again.");
 
       setErrorMsg(message);
 
       notify(
-        "Organization setup error",
+        (es ? "Error de configuración" : "Organization setup error"),
         message
       );
     } finally {
@@ -273,6 +264,8 @@ export default function OrganizationSetupScreen() {
     try {
       await signOut();
       router.replace("/login");
+    } catch {
+      setErrorMsg(es ? "No se pudo cerrar la sesión." : "Unable to sign out.");
     } finally {
       setBusy(false);
     }
@@ -284,7 +277,7 @@ export default function OrganizationSetupScreen() {
         <ActivityIndicator size="large" />
 
         <Text style={styles.loadingText}>
-          Loading your AgriTrace workspace...
+          {es ? "Cargando tu espacio de CampoTrace…" : "Loading your CampoTrace workspace..."}
         </Text>
       </View>
     );
@@ -306,14 +299,14 @@ export default function OrganizationSetupScreen() {
       >
         <View style={styles.card}>
           <View style={styles.topRow}>
-            <Pressable
+            <Pressable accessibilityRole="button"
               onPress={() =>
                 router.replace("/")
               }
               disabled={busy}
             >
               <Text style={styles.brand}>
-                AgriTrace
+                CampoTrace
               </Text>
             </Pressable>
 
@@ -321,25 +314,22 @@ export default function OrganizationSetupScreen() {
               <Text
                 style={styles.secureBadgeText}
               >
-                SECURE WORKSPACE
+                {es ? "ESPACIO PRIVADO" : "SECURE WORKSPACE"}
               </Text>
             </View>
           </View>
 
           <View style={styles.heading}>
             <Text style={styles.eyebrow}>
-              ORGANIZATION SETUP
+              {es ? "CONFIGURAR ORGANIZACIÓN" : "ORGANIZATION SETUP"}
             </Text>
 
             <Text style={styles.title}>
-              Create your workspace
+              {es ? "Crea tu espacio" : "Create your workspace"}
             </Text>
 
             <Text style={styles.subtitle}>
-              Your organization is the secure
-              foundation for farms, team members,
-              lots, traceability records and
-              verification activity in AgriTrace.
+              {es ? "En este espacio tu equipo podrá gestionar fincas, parcelas, cultivos, cosechas y lotes." : "Your organization is the secure foundation for farms, team members, lots, traceability records and verification activity in CampoTrace."}
             </Text>
           </View>
 
@@ -354,15 +344,13 @@ export default function OrganizationSetupScreen() {
 
             <View style={styles.ownerContent}>
               <Text style={styles.ownerTitle}>
-                You will become the Owner
+                {es ? "Serás el propietario" : "You will become the Owner"}
               </Text>
 
               <Text
                 style={styles.ownerDescription}
               >
-                This account will receive the first
-                active Owner membership for the new
-                organization.
+                {es ? "Tu cuenta tendrá el rol de propietario de la nueva organización." : "This account will receive the first active Owner membership for the new organization."}
               </Text>
             </View>
           </View>
@@ -380,7 +368,7 @@ export default function OrganizationSetupScreen() {
           ) : null}
 
           {errorMsg ? (
-            <View style={styles.errorBox}>
+            <View accessibilityRole="alert" style={styles.errorBox}>
               <Text
                 style={styles.errorText}
               >
@@ -391,43 +379,35 @@ export default function OrganizationSetupScreen() {
 
           <View style={styles.field}>
             <Text style={styles.label}>
-              Organization name
+              {es ? "Nombre de la organización" : "Organization name"}
             </Text>
 
             <TextInput
+              accessibilityLabel={es ? "Nombre de la organización" : "Organization name"}
               value={organizationName}
               onChangeText={
                 setOrganizationName
               }
-              placeholder="Example: Santa Ana Coffee Cooperative"
+              placeholder={es ? "Cooperativa Santa Ana" : "Santa Ana Coffee Cooperative"}
               style={styles.input}
+              placeholderTextColor={colors[themeName].textSecondary}
               editable={!busy}
               maxLength={120}
             />
 
             <Text style={styles.helper}>
-              This is the name your team will
-              recognize inside AgriTrace.
+              {es ? "Tu equipo verá este nombre en CampoTrace." : "This is the name your team will recognize inside CampoTrace."}
             </Text>
           </View>
 
           <View style={styles.field}>
             <Text style={styles.label}>
-              Organization slug
+              {es ? "Identificador de la organización" : "Organization slug"}
             </Text>
 
             <View style={styles.slugRow}>
-              <View
-                style={styles.slugPrefix}
-              >
-                <Text
-                  style={styles.slugPrefixText}
-                >
-                  agritrace /
-                </Text>
-              </View>
-
               <TextInput
+                accessibilityLabel={es ? "Identificador de la organización" : "Organization ID"}
                 value={slug}
                 onChangeText={(value) => {
                   setSlugWasEdited(true);
@@ -435,19 +415,18 @@ export default function OrganizationSetupScreen() {
                     createSlug(value)
                   );
                 }}
-                placeholder="santa-ana-coffee"
+                placeholder={es ? "cafe-santa-ana" : "santa-ana-coffee"}
                 autoCapitalize="none"
                 autoCorrect={false}
                 style={styles.slugInput}
-                editable={!busy}
+                placeholderTextColor={colors[themeName].textSecondary}
+              editable={!busy}
                 maxLength={60}
               />
             </View>
 
             <Text style={styles.helper}>
-              A unique identifier for your
-              organization. You can use letters,
-              numbers and hyphens.
+              {es ? "El identificador debe ser único. Puedes usar letras, números y guiones." : "A unique identifier for your organization. You can use letters, numbers and hyphens."}
             </Text>
           </View>
 
@@ -455,19 +434,17 @@ export default function OrganizationSetupScreen() {
             <Text
               style={styles.architectureTitle}
             >
-              Your AgriTrace structure
+              {es ? "Tu recorrido en CampoTrace" : "Your CampoTrace structure"}
             </Text>
 
             <Text
               style={styles.architectureText}
             >
-              Organization → Farms → Fields →
-              Harvests → Lots → Traceability →
-              Verification
+              {es ? "Organización → Fincas → Parcelas → Cultivos → Siembras → Cosechas → Lotes" : "Organization → Farms → Fields → Crops → Plantings → Harvests → Lots"}
             </Text>
           </View>
 
-          <Pressable
+          <Pressable accessibilityRole="button"
             onPress={() => {
               void createOrganization();
             }}
@@ -486,29 +463,29 @@ export default function OrganizationSetupScreen() {
                   styles.primaryButtonText
                 }
               >
-                Create organization
+                {es ? "Crear organización" : "Create organization"}
               </Text>
             )}
           </Pressable>
 
           <View style={styles.footer}>
             <Text style={styles.footerText}>
-              Signed in as
+              {es ? "Sesión iniciada como" : "Signed in as"}
             </Text>
 
             <Text style={styles.emailText}>
               {user?.email ??
-                "Authenticated user"}
+                (es ? "Usuario con sesión activa" : "Authenticated user")}
             </Text>
 
-            <Pressable
+            <Pressable accessibilityRole="button"
               onPress={() => {
                 void logout();
               }}
               disabled={busy}
             >
               <Text style={styles.logoutText}>
-                Sign out
+                {es ? "Cerrar sesión" : "Sign out"}
               </Text>
             </Pressable>
           </View>
@@ -518,17 +495,17 @@ export default function OrganizationSetupScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (isDark: boolean) => StyleSheet.create({
   screen: {
     flex: 1,
-    backgroundColor: "#F4F6F1",
+    backgroundColor: (isDark ? colors.dark.background : "#F4F6F1"),
   },
 
   scrollContent: {
     flexGrow: 1,
     justifyContent: "center",
     alignItems: "center",
-    padding: 24,
+    padding: 16,
   },
 
   loadingScreen: {
@@ -536,11 +513,11 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     gap: 14,
-    backgroundColor: "#F4F6F1",
+    backgroundColor: (isDark ? colors.dark.background : "#F4F6F1"),
   },
 
   loadingText: {
-    color: "#58675F",
+    color: (isDark ? colors.dark.textSecondary : "#58675F"),
     fontSize: 14,
     fontWeight: "700",
   },
@@ -548,15 +525,16 @@ const styles = StyleSheet.create({
   card: {
     width: "100%",
     maxWidth: 720,
-    backgroundColor: "#FFFFFF",
+    backgroundColor: (isDark ? colors.dark.surface : "#FFFFFF"),
     borderRadius: 26,
     borderWidth: 1,
-    borderColor: "#DCE3DC",
-    padding: 32,
+    borderColor: (isDark ? colors.dark.border : "#DCE3DC"),
+    padding: 20,
     gap: 24,
   },
 
   topRow: {
+    flexWrap:"wrap",
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
@@ -564,7 +542,7 @@ const styles = StyleSheet.create({
   },
 
   brand: {
-    color: "#163B2A",
+    color: (isDark ? colors.dark.accentText : "#163B2A"),
     fontSize: 22,
     fontWeight: "900",
   },
@@ -573,11 +551,11 @@ const styles = StyleSheet.create({
     borderRadius: 999,
     paddingHorizontal: 12,
     paddingVertical: 7,
-    backgroundColor: "#EDF4EE",
+    backgroundColor: (isDark ? colors.dark.surfaceSecondary : "#EDF4EE"),
   },
 
   secureBadgeText: {
-    color: "#376248",
+    color: (isDark ? colors.dark.accentText : "#376248"),
     fontSize: 10,
     fontWeight: "900",
     letterSpacing: 1,
@@ -588,21 +566,21 @@ const styles = StyleSheet.create({
   },
 
   eyebrow: {
-    color: "#52735F",
+    color: (isDark ? colors.dark.textSecondary : "#52735F"),
     fontSize: 11,
     fontWeight: "900",
     letterSpacing: 1.5,
   },
 
   title: {
-    color: "#12281E",
-    fontSize: 36,
+    color: (isDark ? colors.dark.text : "#12281E"),
+    fontSize: 30,
     fontWeight: "900",
   },
 
   subtitle: {
     maxWidth: 600,
-    color: "#637168",
+    color: (isDark ? colors.dark.textSecondary : "#637168"),
     fontSize: 15,
     lineHeight: 23,
   },
@@ -613,9 +591,9 @@ const styles = StyleSheet.create({
     gap: 14,
     borderRadius: 16,
     padding: 16,
-    backgroundColor: "#F4F8F4",
+    backgroundColor: (isDark ? colors.dark.surfaceSecondary : "#F4F8F4"),
     borderWidth: 1,
-    borderColor: "#DDE8DF",
+    borderColor: (isDark ? colors.dark.border : "#DDE8DF"),
   },
 
   ownerNumber: {
@@ -639,13 +617,13 @@ const styles = StyleSheet.create({
   },
 
   ownerTitle: {
-    color: "#173B2B",
+    color: (isDark ? colors.dark.accentText : "#173B2B"),
     fontSize: 15,
     fontWeight: "900",
   },
 
   ownerDescription: {
-    color: "#65736B",
+    color: (isDark ? colors.dark.textSecondary : "#65736B"),
     fontSize: 13,
     lineHeight: 19,
   },
@@ -655,7 +633,7 @@ const styles = StyleSheet.create({
   },
 
   label: {
-    color: "#33483C",
+    color: (isDark ? colors.dark.textSecondary : "#33483C"),
     fontSize: 13,
     fontWeight: "800",
   },
@@ -663,17 +641,17 @@ const styles = StyleSheet.create({
   input: {
     minHeight: 52,
     borderWidth: 1,
-    borderColor: "#D6DDD7",
+    borderColor: (isDark ? colors.dark.border : "#D6DDD7"),
     borderRadius: 13,
     paddingHorizontal: 15,
     paddingVertical: 12,
-    backgroundColor: "#FFFFFF",
-    color: "#17261E",
+    backgroundColor: (isDark ? colors.dark.surface : "#FFFFFF"),
+    color: (isDark ? colors.dark.text : "#17261E"),
     fontSize: 16,
   },
 
   helper: {
-    color: "#7A867F",
+    color: (isDark ? colors.dark.textSecondary : "#7A867F"),
     fontSize: 12,
     lineHeight: 18,
   },
@@ -682,32 +660,32 @@ const styles = StyleSheet.create({
     minHeight: 52,
     flexDirection: "row",
     borderWidth: 1,
-    borderColor: "#D6DDD7",
+    borderColor: (isDark ? colors.dark.border : "#D6DDD7"),
     borderRadius: 13,
     overflow: "hidden",
-    backgroundColor: "#FFFFFF",
+    backgroundColor: (isDark ? colors.dark.surface : "#FFFFFF"),
   },
 
   slugPrefix: {
     justifyContent: "center",
     paddingHorizontal: 14,
-    backgroundColor: "#F3F5F2",
+    backgroundColor: (isDark ? colors.dark.background : "#F3F5F2"),
     borderRightWidth: 1,
-    borderRightColor: "#D6DDD7",
+    borderRightColor: (isDark ? colors.dark.border : "#D6DDD7"),
   },
 
   slugPrefixText: {
-    color: "#728078",
+    color: (isDark ? colors.dark.textSecondary : "#728078"),
     fontSize: 14,
     fontWeight: "700",
   },
 
   slugInput: {
     flex: 1,
-    minWidth: 120,
+    minWidth: 0,
     paddingHorizontal: 14,
     paddingVertical: 12,
-    color: "#17261E",
+    color: (isDark ? colors.dark.text : "#17261E"),
     fontSize: 15,
   },
 
@@ -715,13 +693,13 @@ const styles = StyleSheet.create({
     gap: 7,
     borderRadius: 14,
     padding: 16,
-    backgroundColor: "#FAFBF8",
+    backgroundColor: (isDark ? colors.dark.surfaceSecondary : "#FAFBF8"),
     borderWidth: 1,
-    borderColor: "#E3E7E2",
+    borderColor: (isDark ? colors.dark.border : "#E3E7E2"),
   },
 
   architectureTitle: {
-    color: "#344A3D",
+    color: (isDark ? colors.dark.textSecondary : "#344A3D"),
     fontSize: 12,
     fontWeight: "900",
     textTransform: "uppercase",
@@ -729,7 +707,7 @@ const styles = StyleSheet.create({
   },
 
   architectureText: {
-    color: "#66746C",
+    color: (isDark ? colors.dark.textSecondary : "#66746C"),
     fontSize: 13,
     lineHeight: 20,
   },
@@ -740,26 +718,26 @@ const styles = StyleSheet.create({
     gap: 10,
     padding: 13,
     borderRadius: 12,
-    backgroundColor: "#EFF5F0",
+    backgroundColor: (isDark ? colors.dark.surfaceSecondary : "#EFF5F0"),
   },
 
   statusText: {
     flex: 1,
-    color: "#50645A",
+    color: (isDark ? colors.dark.textSecondary : "#50645A"),
     fontSize: 13,
     fontWeight: "700",
   },
 
   errorBox: {
     borderWidth: 1,
-    borderColor: "#E4B8B8",
-    backgroundColor: "#FFF4F4",
+    borderColor: (isDark ? colors.dark.error : "#E4B8B8"),
+    backgroundColor: (isDark ? colors.dark.surfaceSecondary : "#FFF4F4"),
     padding: 13,
     borderRadius: 12,
   },
 
   errorText: {
-    color: "#9F2727",
+    color: (isDark ? colors.dark.error : "#9F2727"),
     fontWeight: "700",
     lineHeight: 19,
   },
@@ -791,20 +769,23 @@ const styles = StyleSheet.create({
   },
 
   footerText: {
-    color: "#7A867F",
+    color: (isDark ? colors.dark.textSecondary : "#7A867F"),
     fontSize: 12,
   },
 
   emailText: {
-    color: "#45584D",
+    flexShrink:1, maxWidth:"100%",
+    color: (isDark ? colors.dark.textSecondary : "#45584D"),
     fontSize: 12,
     fontWeight: "800",
   },
 
   logoutText: {
     marginLeft: 4,
-    color: "#173B2B",
+    color: (isDark ? colors.dark.accentText : "#173B2B"),
     fontSize: 12,
     fontWeight: "900",
   },
 });
+
+const themedStyles = { light: makeStyles(false), dark: makeStyles(true) };

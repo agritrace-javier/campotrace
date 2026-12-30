@@ -8,8 +8,12 @@ import {
 
 import { useAuth } from "../src/features/auth";
 import { FarmsScreen } from "../src/features/farms/FarmsScreen";
+import { useLots } from "../src/features/lots/lots-store";
+import { colors } from "../src/theme/tokens";
 
 export default function FarmsRoute() {
+  const { lang, themeName } = useLots();
+  const palette = colors[themeName];
   const {
     isAuthenticated,
     isLoading,
@@ -18,11 +22,11 @@ export default function FarmsRoute() {
 
   if (isLoading) {
     return (
-      <View style={styles.loadingScreen}>
-        <ActivityIndicator size="large" />
+      <View style={[styles.loadingScreen, { backgroundColor: palette.background }]}>
+        <ActivityIndicator size="large" color={palette.accentText} />
 
-        <Text style={styles.loadingText}>
-          Loading Farm Management...
+        <Text style={[styles.loadingText, { color: palette.textSecondary }]}>
+          {lang === "es" ? "Cargando fincas…" : "Loading Farm Management..."}
         </Text>
       </View>
     );
@@ -45,11 +49,9 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     gap: 14,
-    backgroundColor: "#F4F6F1",
   },
 
   loadingText: {
-    color: "#58675F",
     fontSize: 14,
     fontWeight: "700",
   },

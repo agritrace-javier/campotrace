@@ -8,6 +8,7 @@ type StatCardProps = {
   value: string | number;
   icon?: ReactNode;
   helper?: string;
+  themeName?: "light" | "dark";
 };
 
 export function StatCard({
@@ -15,7 +16,9 @@ export function StatCard({
   value,
   icon,
   helper,
+  themeName = "light",
 }: StatCardProps) {
+  const styles = themedStyles[themeName];
   return (
     <View style={styles.card}>
       <View style={styles.topRow}>
@@ -33,13 +36,13 @@ export function StatCard({
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (palette: (typeof colors)["light" | "dark"]) => StyleSheet.create({
   card: {
     flex: 1,
     minWidth: 150,
-    backgroundColor: colors.light.surface,
+    backgroundColor: palette.surface,
     borderWidth: 1,
-    borderColor: colors.light.border,
+    borderColor: palette.border,
     borderRadius: radius.lg,
     padding: spacing.md,
   },
@@ -52,7 +55,7 @@ const styles = StyleSheet.create({
   },
 
   label: {
-    color: colors.light.textSecondary,
+    color: palette.textSecondary,
     fontSize: typography.size.sm,
     fontWeight: typography.weight.medium,
   },
@@ -64,14 +67,16 @@ const styles = StyleSheet.create({
 
   value: {
     marginTop: spacing.sm,
-    color: colors.light.text,
+    color: palette.text,
     fontSize: typography.size.xl,
     fontWeight: typography.weight.bold,
   },
 
   helper: {
     marginTop: spacing.xs,
-    color: colors.light.textSecondary,
+    color: palette.textSecondary,
     fontSize: typography.size.xs,
   },
 });
+
+const themedStyles = { light: makeStyles(colors.light), dark: makeStyles(colors.dark) };
